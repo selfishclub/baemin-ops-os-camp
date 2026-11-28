@@ -368,7 +368,10 @@ export default function TodayPage() {
     const used = new Set<string>();
     // 카드승인현황에 없는 결제수단(간편결제·제로페이)은 포스 일별종합 값으로 그 날짜만 바꾼다.
     // 일별종합이 그날을 다뤘는데 금액이 없으면 0이라는 뜻이라 줄을 지운다 — 포스가 기준이다.
-    const posOnly = (id: string) => id === "card_easy" || id === "card_zeropay";
+    // 단, 제로페이(알리페이·위챗 해외결제)는 포스와 따로 노는 단말이라 포스에 없는 날이 대부분이다 —
+    // 포스가 그날 제로페이를 적었을 때만 바꾼다. 아니면 손으로 넣은 알리페이가 지워진다 (2026-11-28 89,000원).
+    const posOnly = (id: string, pd: { byChannel: Record<string, number> }) =>
+      id === "card_easy" || (id === "card_zeropay" && (pd.byChannel.card_zeropay ?? 0) > 0);
     for (const d of parsed.days) {
       let merged = mergeApprovalDay(daily.sales, d, parsed.kind);
       // 토스페이카드는 어느 카드사인지 일별종합에 없다. 카드사를 못 찾은 날엔 그 금액을 잠시 간편결제에
@@ -377,7 +380,7 @@ export default function TodayPage() {
       const hit = parsed.kind === "card" ? payCard.assigned.find((a) => a.date === d.date) : undefined;
       const pd = parsed.kind === "card" ? posDaily?.days.find((x) => x.date === d.date) : undefined;
       if (pd) {
-        merged = merged.filter((x) => !posOnly(x.channel));
+        merged = merged.filter((x) => !posOnly(x.channel, pd));
         for (const [channel, amount] of Object.entries(posOnlyFill(pd, !!hit))) {
           if (amount > 0) { merged.push({ date: d.date, channel, amount }); used.add(channel); }
         }
