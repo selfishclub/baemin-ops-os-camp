@@ -34,10 +34,19 @@ export class StorageWriteError extends Error {
   }
 }
 
-export type StorageError = StorageDamagedError | StorageFullError | StorageWriteError;
+// 폰 보기 모드: PC 장부 사본을 보기만 한다. 고치는 것은 PC에서.
+export class StorageReadOnlyError extends Error {
+  readonly kind = "readonly" as const;
+  constructor() {
+    super("폰에서는 장부를 보기만 할 수 있어요. 입력·수정은 PC 장부에서 해 주세요.");
+    this.name = "StorageReadOnlyError";
+  }
+}
+
+export type StorageError = StorageDamagedError | StorageFullError | StorageWriteError | StorageReadOnlyError;
 
 export function isStorageError(e: unknown): e is StorageError {
-  return e instanceof StorageDamagedError || e instanceof StorageFullError || e instanceof StorageWriteError;
+  return e instanceof StorageDamagedError || e instanceof StorageFullError || e instanceof StorageWriteError || e instanceof StorageReadOnlyError;
 }
 
 // 브라우저마다 "공간 부족" 예외 이름이 다르다 (QuotaExceededError · NS_ERROR_DOM_QUOTA_REACHED · code 22/1014)

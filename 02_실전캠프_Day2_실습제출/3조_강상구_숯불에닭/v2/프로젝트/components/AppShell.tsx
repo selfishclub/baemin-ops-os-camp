@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useEffect, useState, type ReactNode } from "react";
 import { AutoExportSync } from "@/components/AutoExportSync";
 import { CollectStatusBanner } from "@/components/CollectStatusBanner";
 import { MonthJump } from "@/components/MonthJump";
@@ -17,6 +17,9 @@ import AutoBackupAgent from "@/components/AutoBackupAgent";
 import { useSession } from "@/components/useSession";
 import LoginScreen from "@/components/LoginScreen";
 import { signOut } from "@/lib/supabase/client";
+import SnapshotSyncAgent from "@/components/SnapshotSync";
+import { snapshotSyncEnabled } from "@/lib/snapshot";
+import { useRemoteLedger } from "@/components/useRemoteLedger";
 
 const MONTH_KEY = "sootdak-ledger-month";
 
@@ -69,6 +72,8 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const [title, setTitle] = useState(appTitle(null));
   const mode = storageMode();
   const cloud = mode === "supabase";
+  const viewer = mode === "viewer"; // 폰 보기: 로그인 → PC 장부 사본 받기 → 보기만
+  const needsLogin = cloud || viewer;
   const basic = isBasic();
   const TABS = basic ? ALL_TABS.filter((t) => !t.fullOnly) : ALL_TABS;
   // 내 PC 모드에서만: 저장된 장부를 읽을 수 있는지 확인하고, 저장 실패 알림을 받는다
@@ -76,8 +81,9 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const { failure, dismiss } = useStorageFailure(recheck);
   const damaged = health !== null && !health.ok;
   // 인터넷 모드에서만: 로그인돼 있나. 안 돼 있으면 장부 대신 로그인 화면
-  const { session, ready } = useSession(cloud);
+  const { session, ready } = useSession(needsLogin);
   const email = session?.user?.email ?? "";
+  const remote = useRemoteLedger(viewer && !!session);
 
   useEffect(() => {
     setMonthState(readMonth() ?? defaultMonth());
@@ -96,7 +102,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
   // 가게 이름은 설정에 있다. 서버에서 그려지는 <title>은 못 바꾸니 여기서 다시 적어 준다
   // (인터넷 모드는 로그인한 뒤에야 설정을 읽을 수 있다)
   useEffect(() => {
-    if (cloud && !session) {
+    if ((needsLogin && !session) || (viewer && remote.state !== "ready")) {
       setTitle(appTitle(null));
       return;
     }
@@ -111,7 +117,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
     apply();
     window.addEventListener(STORE_PROFILE_EVENT, apply);
     return () => window.removeEventListener(STORE_PROFILE_EVENT, apply);
-  }, [pathname, cloud, session]);
+  }, [pathname, needsLogin, viewer, remote.state, session]);
 
   const setMonth = (m: Month) => {
     try {
@@ -135,21 +141,32 @@ export default function AppShell({ children }: { children: ReactNode }) {
   // 위 띠와 사이드바 아래에 쓰는 "지금 어떤 모드인가" 한 줄
   const modeLine = damaged
     ? "저장된 장부를 읽을 수 없어요 — 입력이 잠겼어요. 아래 안내대로 복구해 주세요"
+    : viewer
+      ? session
+        ? remote.updatedAt
+          ? `폰 보기 — PC 장부 사본 (${new Date(remote.updatedAt).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })} 기준) · 입력은 PC에서`
+          : "폰 보기 — PC 장부 사본을 받는 중…"
+        : "폰 보기 — 허락한 이메일로 로그인해 주세요"
     : !cloud
       ? "내 PC 모드 — 데이터가 이 컴퓨터에만 저장돼요"
       : session
         ? `인터넷 모드 — ${email} 가게 장부. 폰·PC 어디서나 같은 장부`
         : "인터넷 모드 — 로그인하면 내 가게 장부만 보여요";
-  const modeColor = damaged ? "bg-red-600 text-white" : !cloud ? "bg-emerald-600 text-white" : session ? "bg-[#6c8a66] text-white" : "bg-amber-400 text-amber-950";
+  const modeColor = damaged ? "bg-red-600 text-white" : viewer ? (session ? "bg-sky-700 text-white" : "bg-amber-400 text-amber-950") : !cloud ? "bg-emerald-600 text-white" : session ? "bg-[#6c8a66] text-white" : "bg-amber-400 text-amber-950";
 
   // 인터넷 모드에서 로그인 전이면 장부 대신 로그인 화면. 확인이 끝나기 전엔 아무것도 띄우지 않는다(깜빡임 방지)
   const body =
     health && !health.ok ? (
       <DamagedRecovery read={health} onRecovered={recheck} />
-    ) : mode === "local" && !health ? null : cloud && !ready ? null : cloud && !session ? (
+    ) : mode === "local" && !health ? null : needsLogin && !ready ? null : needsLogin && !session ? (
       <LoginScreen />
+    ) : viewer && remote.state !== "ready" ? (
+      remote.view
     ) : month ? (
-      <MonthContext.Provider value={{ month, setMonth }}>{children}</MonthContext.Provider>
+      <MonthContext.Provider value={{ month, setMonth }}>
+        {/* 폰 보기: 새 사본을 받으면 화면을 다시 그려 새 숫자를 읽게 한다 */}
+        <Fragment key={viewer ? (remote.updatedAt ?? "") : "local"}>{children}</Fragment>
+      </MonthContext.Provider>
     ) : null;
 
   return (
@@ -158,6 +175,8 @@ export default function AppShell({ children }: { children: ReactNode }) {
       <StorageFailureToast failure={failure} onDismiss={dismiss} />
       {/* 내 PC 모드이고 장부를 읽을 수 있을 때만 자동 백업 일꾼을 띄운다 */}
       {mode === "local" && health?.ok && <AutoBackupAgent />}
+      {/* 개인용 PC: 장부가 바뀌면 폰 보기 사본을 올린다 */}
+      {mode === "local" && health?.ok && snapshotSyncEnabled() && <SnapshotSyncAgent />}
       {/* PC: 왼쪽 사이드바 메뉴 — 카페스이 색감(브라운 크림), 글자만, 세 묶음 */}
       <aside className="side hidden md:fixed md:inset-y-0 md:left-0 md:flex md:w-60 md:flex-col md:px-4 md:py-6">
         <h1 className="flex min-w-0 items-center gap-2.5 px-2">
@@ -188,7 +207,12 @@ export default function AppShell({ children }: { children: ReactNode }) {
         </nav>
         <div className="mt-auto space-y-2 px-2 text-[11px] leading-relaxed text-stone-200/60">
           <p>{modeLine}</p>
-          {cloud && session && (
+          {(mode !== "local" || snapshotSyncEnabled()) && (
+            <Link href="/phone" className="block text-stone-200/80 underline">
+              📱 폰 보기 {viewer ? "— 사본 확인" : "설정"}
+            </Link>
+          )}
+          {needsLogin && session && (
             <button className="rounded-lg border border-stone-200/30 px-2 py-1 text-[11px] text-stone-200/80 hover:bg-white/10" onClick={() => void signOut()}>
               로그아웃
             </button>
@@ -198,7 +222,13 @@ export default function AppShell({ children }: { children: ReactNode }) {
 
       <div className="flex min-h-screen flex-1 flex-col md:pl-60">
         <div role="status" className={`px-4 py-1.5 text-center text-xs font-semibold ${modeColor}`}>
-          {modeLine}
+          {viewer && session ? (
+            <Link href="/phone" className="underline-offset-2 hover:underline">
+              {modeLine}
+            </Link>
+          ) : (
+            modeLine
+          )}
         </div>
 
         {/* 위 헤더: 폰에서는 로고·가게 이름 + 월 선택 + 가로 탭, PC에서는 지금 탭 이름 + 월 선택만 (메뉴는 왼쪽) */}

@@ -7,3 +7,7 @@ NEXT_PUBLIC_STORAGE=
 # 판: basic(기본판 — 손익·오늘·올리기·정산·원가율·규칙) | full(전체판 — 리뷰·상권·자동 가져오기까지).
 # 비워 두면 인터넷 모드는 basic, 내 PC 모드는 full. 공유용 사이트는 비워 둡니다(= basic).
 NEXT_PUBLIC_EDITION=
+# ── 개인용 "폰 보기" (2026-11-30). 개인 Supabase 열쇠는 위 두 줄에 넣는다. 캠프 시연 열쇠와 섞지 않는다. ──
+# 폰용 사이트(Vercel): NEXT_PUBLIC_STORAGE=viewer  → 로그인한 허락 계정만, PC가 올린 장부 사본을 보기만.
+# 사장님 PC(.env.local): NEXT_PUBLIC_STORAGE 는 비워 두고(내 PC 모드) 아래 줄을 on → 장부가 바뀌면 사본을 올린다.
+NEXT_PUBLIC_SNAPSHOT_SYNC=

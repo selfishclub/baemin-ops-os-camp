@@ -1,6 +1,6 @@
 import { seedRules } from "../seed";
 import type { ChannelSale, DailySale, DailyWeather, Month, MonthClosing, Rule, Setting, Shift, Staff, Transaction, UploadRecord } from "../types";
-import { looksLikeQuotaError, StorageDamagedError, StorageFullError, StorageWriteError } from "./errors";
+import { looksLikeQuotaError, StorageDamagedError, StorageFullError, StorageReadOnlyError, StorageWriteError } from "./errors";
 import { applyOp, applyOps, type BatchOp } from "./batch";
 import { notifyLedgerChanged, notifyStorageFailure } from "./events";
 import { openLedgerIdb, type LedgerIdb } from "./idb";
@@ -66,7 +66,8 @@ function describeShape(parsed: unknown): string | null {
 //  - 창고를 못 여는 브라우저(사생활 모드 등)는 예전처럼 서랍을 쓴다. 단, 이미 옮긴 뒤라면 서랍 사본으로 돌아가지 않는다(옛 자료라서).
 export const MIGRATED_FLAG = "sootdak-ledger-storage"; // 값 "idb:옮긴 시각"
 
-type Backend = { kind: "local" } | { kind: "idb"; db: LedgerIdb } | { kind: "lost"; reason: string };
+// remote: 폰 보기 모드. PC가 올린 장부 사본(lib/snapshot.ts)을 메모리에만 들고 보기만 한다. 쓰기는 전부 막는다.
+type Backend = { kind: "local" } | { kind: "idb"; db: LedgerIdb } | { kind: "lost"; reason: string } | { kind: "remote" };
 let backend: Backend = { kind: "local" };
 let cache: string | null = null;
 let quotaBytes: number | null = null;
@@ -90,6 +91,17 @@ export function initLocalStorage(db?: LedgerIdb | null): Promise<void> {
   return initPromise;
 }
 
+// 폰 보기 모드인가 (index.ts 의 storageMode 와 같은 기준. 순환 import 를 피하려고 여기서 직접 본다)
+const isViewer = () => process.env.NEXT_PUBLIC_STORAGE === "viewer";
+
+/** 폰 보기 모드: 받아 온 장부 사본을 쓴다. 이 브라우저의 저장소에는 아무것도 쓰지 않는다 */
+export function loadRemoteLedger(text: string) {
+  backend = { kind: "remote" };
+  cache = text;
+  initPromise = Promise.resolve();
+  notifyLedgerChanged();
+}
+
 /** 시험용 — 처음 상태(서랍)로 */
 export function resetLocalBackend() {
   backend = { kind: "local" };
@@ -99,6 +111,11 @@ export function resetLocalBackend() {
 
 async function doInit(given?: LedgerIdb | null) {
   if (typeof window === "undefined") return;
+  if (isViewer() && given === undefined) {
+    // 사본을 아직 못 받았으면 빈 장부로 착각하지 않게 "읽을 수 없음"으로 둔다 (loadRemoteLedger 가 바꾼다)
+    if (backend.kind !== "remote") backend = { kind: "lost", reason: "PC 장부 사본을 아직 받지 못했어요." };
+    return;
+  }
   const db = given === undefined ? await openLedgerIdb() : given;
   const migrated = (readFlag() ?? "").startsWith("idb");
   if (!db) {
@@ -162,7 +179,7 @@ function parseLedger(raw: string): LocalRead {
 export function inspectLocal(): LocalRead {
   if (backend.kind === "lost") return { ok: false, kind: "unavailable", raw: "", reason: backend.reason };
   let raw: string | null;
-  if (backend.kind === "idb") raw = cache;
+  if (backend.kind === "idb" || backend.kind === "remote") raw = cache;
   else {
     try {
       raw = window.localStorage.getItem(LOCAL_KEY);
@@ -209,6 +226,7 @@ function queued<T>(job: () => Promise<T>): Promise<T> {
 /** 장부 전체를 바꿔 넣는다 (복원·설정 되살리기). 큰 창고면 저장이 끝날 때까지 기다려야 한다 */
 export async function writeLocal(d: LocalData): Promise<void> {
   await initLocalStorage(); // 옮기기가 끝나기 전에 서랍에 쓰면 그 내용이 사라진다
+  if (backend.kind === "remote") throw new StorageReadOnlyError();
   const text = JSON.stringify(d);
   if (backend.kind === "lost") throw new StorageWriteError("장부 창고를 열 수 없음");
   if (backend.kind === "idb") {
@@ -235,6 +253,7 @@ export async function writeLocal(d: LocalData): Promise<void> {
 /** 읽기 → 바꾸기 → 쓰기. 큰 창고면 한 거래로 (다른 탭이 사이에 저장해도 그 내용 위에 바꾼다) */
 async function updateLocal(fn: (d: LocalData) => LocalData): Promise<void> {
   await initLocalStorage();
+  if (backend.kind === "remote") throw new StorageReadOnlyError();
   if (backend.kind !== "idb") return writeLocal(fn(readLocal()));
   const db = backend.db;
   await queued(async () => {
@@ -324,7 +343,8 @@ const upsert = <T>(list: T[], item: T, same: (a: T, b: T) => boolean) =>
   list.some((x) => same(x, item)) ? list.map((x) => (same(x, item) ? item : x)) : [...list, item];
 
 export class LocalStore implements Store {
-  mode = "local" as const;
+  // viewer = 폰 보기 모드 (같은 읽기 코드를 쓰고 쓰기는 막힌다)
+  constructor(readonly mode: "local" | "viewer" = "local") {}
   readonly batchAtomic = true;
 
   // 모든 쓰기는 여기를 지난다. 읽을 수 없거나(손상) 쓰지 못하면(공간 부족 등) 알리고 그대로 던진다.

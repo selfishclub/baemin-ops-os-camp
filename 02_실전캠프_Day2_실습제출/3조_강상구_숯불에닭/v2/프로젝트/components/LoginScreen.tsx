@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Notice } from "@/components/ui";
-import { loginWithPastedLink, sendLoginEmail } from "@/lib/supabase/client";
+import { loginWithPastedLink, sendLoginEmail, signupClosed } from "@/lib/supabase/client";
 
 // 인터넷 모드 로그인 화면 — 비밀번호 없이 이메일 링크로 들어온다.
 //  1 이메일 넣고 "로그인 메일 보내기" → 2 메일의 링크를 누르면 끝.
@@ -94,7 +94,7 @@ export default function LoginScreen() {
           <button type="submit" className="btn-primary w-full" disabled={!valid || busy}>
             {busy ? "보내는 중…" : "로그인 메일 보내기"}
           </button>
-          <p className="text-xs text-stone-500">처음 쓰는 이메일이면 이 자리에서 가게 장부가 새로 만들어져요.</p>
+          <p className="text-xs text-stone-500">{signupClosed() ? "미리 허락해 둔 이메일만 들어올 수 있어요." : "처음 쓰는 이메일이면 이 자리에서 가게 장부가 새로 만들어져요."}</p>
         </form>
       ) : (
         <div className="space-y-3">

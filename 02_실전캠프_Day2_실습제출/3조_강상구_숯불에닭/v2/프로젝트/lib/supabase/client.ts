@@ -23,16 +23,19 @@ export function friendlyAuthError(message: string): string {
   if (m.includes("invalid") && m.includes("email")) return "이메일 주소 모양이 아니에요. 다시 확인해 주세요.";
   if (m.includes("token has expired") || m.includes("otp_expired") || m.includes("expired") || m.includes("invalid")) return "로그인 링크가 만료됐거나 이미 쓴 링크예요. 링크는 한 번만 쓸 수 있어요. 메일을 다시 보내 주세요.";
   if (m.includes("token") || m.includes("otp")) return "로그인 링크가 맞지 않아요. 가장 최근에 온 메일의 링크를 써 주세요.";
-  if (m.includes("signups not allowed")) return "이 저장소는 새 가입을 막아 뒀어요. 관리자(장부 만든 사람)에게 이메일을 알려 주세요.";
+  if (m.includes("signups not allowed") || m.includes("user not found")) return "이 저장소는 새 가입을 막아 뒀어요. 관리자(장부 만든 사람)에게 이메일을 알려 주세요.";
   if (m.includes("fetch") || m.includes("network")) return "인터넷 연결이 안 돼요. 와이파이·데이터를 확인해 주세요.";
   return `로그인에 실패했어요 (${message})`;
 }
 
-/** 로그인 메일 보내기. 처음 보는 이메일이면 계정도 같이 만든다 (가게마다 따로 쓰기로 했으니 이메일 = 가게) */
+/** 개인용(폰 보기·PC 사본 올리기)은 가입을 막는다 — 미리 만들어 둔 계정만 로그인 메일을 받는다 */
+export const signupClosed = () => process.env.NEXT_PUBLIC_STORAGE === "viewer" || process.env.NEXT_PUBLIC_SNAPSHOT_SYNC === "on";
+
+/** 로그인 메일 보내기. 시연(인터넷 모드)에서는 처음 보는 이메일이면 계정도 같이 만든다 (이메일 = 가게). 개인용은 만들지 않는다 */
 export async function sendLoginEmail(email: string): Promise<void> {
   const { error } = await getSupabase().auth.signInWithOtp({
     email: email.trim(),
-    options: { emailRedirectTo: typeof window !== "undefined" ? window.location.origin + "/" : undefined },
+    options: { shouldCreateUser: !signupClosed(), emailRedirectTo: typeof window !== "undefined" ? window.location.origin + window.location.pathname : undefined },
   });
   if (error) throw new Error(friendlyAuthError(error.message));
 }

@@ -8,9 +8,9 @@ import { storageMode } from "./storage";
 // 인터넷 모드(Supabase)면 기본판, 내 PC 모드면 전체판이 기본값. .env 의 NEXT_PUBLIC_EDITION=full|basic 로 바꿀 수 있다.
 export type Edition = "full" | "basic";
 
-export function pickEdition(env: string | undefined, mode: "local" | "supabase"): Edition {
+export function pickEdition(env: string | undefined, mode: "local" | "supabase" | "viewer"): Edition {
   if (env === "full" || env === "basic") return env;
-  return mode === "supabase" ? "basic" : "full";
+  return mode === "local" ? "full" : "basic";
 }
 
 export function edition(): Edition {
