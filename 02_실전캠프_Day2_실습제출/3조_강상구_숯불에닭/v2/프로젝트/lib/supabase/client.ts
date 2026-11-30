@@ -19,6 +19,8 @@ export type { Session };
 // Supabase 가 영어로 주는 오류를 사장님 말로
 export function friendlyAuthError(message: string): string {
   const m = message.toLowerCase();
+  // 한 시간 한도(무료 메일 서버는 시간당 2통 남짓)와 같은 사람 1분 간격 제한은 다르다
+  if (m.includes("email rate limit")) return "로그인 메일 한도(한 시간에 2통 남짓)를 다 썼어요. 한 시간쯤 뒤에 한 번만 다시 눌러 주세요. (그사이 온 메일 중 이 화면에서 보낸 가장 새 메일이 있으면 그걸 쓰면 돼요)";
   if (m.includes("rate limit") || m.includes("only request this after")) return "메일을 너무 자주 보냈어요. 1분쯤 뒤에 다시 눌러 주세요. (먼저 온 메일이 있으면 그걸 쓰면 돼요)";
   if (m.includes("invalid") && m.includes("email")) return "이메일 주소 모양이 아니에요. 다시 확인해 주세요.";
   if (m.includes("token has expired") || m.includes("otp_expired") || m.includes("expired") || m.includes("invalid")) return "로그인 링크가 만료됐거나 이미 쓴 링크예요. 링크는 한 번만 쓸 수 있어요. 메일을 다시 보내 주세요.";
