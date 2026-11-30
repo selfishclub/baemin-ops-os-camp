@@ -57,7 +57,8 @@ export async function syncNow(opts: { force?: boolean } = {}): Promise<SyncStatu
   try {
     const r = inspectLocal();
     if (!r.ok) throw new Error("PC 장부를 읽을 수 없어서 올리지 않았어요.");
-    if (r.empty) throw new Error("PC 장부가 비어 있어서 올리지 않았어요.");
+    // 같은 PC라도 주소(localhost / 127.0.0.1)가 다르면 브라우저 창고가 따로라 빈 장부가 보인다 — 그런 장부는 절대 올리지 않는다
+    if (r.empty || r.data.transactions.length === 0) throw new Error("이 주소의 장부에 거래가 하나도 없어서 올리지 않았어요. 평소 쓰는 장부 주소(localhost:3200)에서 로그인해 주세요.");
     const text = JSON.stringify(r.data);
     const up = await uploadSnapshot(text, r.data, opts);
     const s: SyncStatus = { at, ok: true, message: `폰 사본을 올렸어요 (${Math.round(up.bytes / 1024)}KB)`, uploadedAt: up.updatedAt };
