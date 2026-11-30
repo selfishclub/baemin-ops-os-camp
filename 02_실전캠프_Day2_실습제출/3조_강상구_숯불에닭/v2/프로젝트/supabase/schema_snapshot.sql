@@ -39,3 +39,8 @@ create policy "allowed read" on ledger_snapshot for select to authenticated usin
 create policy "allowed write" on ledger_snapshot for insert to authenticated with check (is_allowed());
 create policy "allowed update" on ledger_snapshot for update to authenticated using (is_allowed()) with check (is_allowed());
 -- 지우기 정책은 두지 않는다 (앱에서 사본을 지울 수 없다)
+
+-- 새 표 API 권한을 자동으로 주지 않게 만든 프로젝트라 직접 준다. anon(로그인 안 한 사람)은 아무것도 못 한다
+revoke all on ledger_snapshot from anon;
+revoke all on allowed_emails from anon, authenticated;
+grant select, insert, update on ledger_snapshot to authenticated;
