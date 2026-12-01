@@ -4,7 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useDaily } from "@/components/useDaily";
 import { useLedger } from "@/components/useLedger";
 import { useSettlement } from "@/components/useSettlement";
-import { PURCHASES_KEY_PREFIX, materialPaidBasis, type Purchase } from "@/lib/costing/purchases";
+import { materialUnpaidByVendor } from "@/lib/costing/materialUnpaid";
+import { PURCHASES_KEY_PREFIX, type Purchase } from "@/lib/costing/purchases";
 import { monthSummary, todayStr } from "@/lib/daily";
 import { fixedCostGaps, FIXED_COSTS_KEY, type FixedCost } from "@/lib/fixedCosts";
 import { EMPTY_FIXED_LABOR, FIXED_LABOR_KEY, type FixedLabor } from "@/lib/labor";
@@ -27,7 +28,6 @@ export function useMonthPnl(month: Month) {
   const settlement = useSettlement(month, ledger, daily);
   const [fixedLabor, setFixedLabor] = useState<FixedLabor>(EMPTY_FIXED_LABOR);
   // 그 달 매입 영수증의 재료비 합계 — 통장에서 아직 안 나간 몫을 원가에 더하려고
-  const [materialPurchases, setMaterialPurchases] = useState(0);
   const [purchaseCount, setPurchaseCount] = useState(0); // 그 달 매입 영수증 수 — "자료 다 들어왔나" 체크용
   // 손익은 부가세 뺀 공급가로 본다 (2026-10-26) — 재료비 공급가 비율·의제매입세액은 그 달 영수증에서
   // 홈택스 자료가 있는 달은 카드로 산 것의 부가세를 그 달 통장 줄(체크카드 결제)에서 센다
@@ -53,14 +53,11 @@ export function useMonthPnl(month: Month) {
     const load = () =>
       Promise.all([getStore().getSetting<Purchase[]>(PURCHASES_KEY_PREFIX + month), getStore().getSetting<HometaxStore>(HOMETAX_KEY)])
         .then(([ps, ht]) => {
-          const sum = materialPaidBasis(ps ?? []);
-          setMaterialPurchases(sum);
           setPurchaseCount((ps ?? []).length);
           // 다음 달 11일 전에는 세금계산서가 덜 들어와서 어림으로 본다
           setVatSrc({ ps: ps ?? [], hm: hometaxSettled(month, todayStr()) ? hometaxMonth(ht, month, ps ?? []) : null });
         })
         .catch(() => {
-          setMaterialPurchases(0);
           setPurchaseCount(0);
           setVatSrc({ ps: [], hm: null });
         });
@@ -75,6 +72,8 @@ export function useMonthPnl(month: Month) {
   const summary = useMemo(() => monthSummary(month, daily.sales, daily.shifts, daily.staff, today), [month, daily.sales, daily.shifts, daily.staff, today]);
   // 손익에 넣는 매출 (장부 일별 매출 / 「지난 매출」 / 없으면 통장 입금) — 복식장부도 같은 매출로 분개한다
   const ps = useMemo(() => pnlSales(month, daily.sales, settlement.effectiveSales, history, ledger.txs), [month, daily.sales, settlement.effectiveSales, history, ledger.txs]);
+  // 외상 재료비는 거래처별로 센다 — 영수증 없는 결제가 다른 거래처 외상을 깎지 않게 (lib/costing/materialUnpaid.ts, 2026-12-02)
+  const materialPurchases = useMemo(() => ({ unpaid: materialUnpaidByVendor(vatSrc.ps, ledger.txs).total }), [vatSrc.ps, ledger.txs]);
   const pnl = useMemo(() => {
     const p = computePnl(
         ledger.txs,

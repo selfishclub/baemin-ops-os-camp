@@ -1,5 +1,6 @@
 import { DEFAULT_CHANNELS, type Channel } from "./categories";
-import { PURCHASES_KEY_PREFIX, materialPaidBasis, type Purchase } from "./costing/purchases";
+import { materialUnpaidByVendor } from "./costing/materialUnpaid";
+import { PURCHASES_KEY_PREFIX, type Purchase } from "./costing/purchases";
 import { vatBasisFrom } from "./vatBasis";
 import { HOMETAX_KEY, hometaxMonth, hometaxSettled, type HometaxStore } from "./hometax";
 import { monthSummary, todayStr } from "./daily";
@@ -77,7 +78,8 @@ export async function loadMonthPnls(store: Store, months: Month[]): Promise<Mont
       const results = monthSettlements(month, rules ?? [], channels, [...daily, ...prevDaily, ...nextDaily], [...txs, ...nextTxs], lastBankDate, holidays ?? [], adjustments ?? []);
       const sales = effectiveChannelSales(month, saved, daily, channels, results);
       const summary = monthSummary(month, daily, shifts, staff);
-      const material = materialPaidBasis(purchases ?? []);
+      // 외상 재료비는 거래처별로 센다 — 영수증 없는 결제가 다른 거래처 외상을 깎지 않게 (2026-12-02)
+      const material = { unpaid: materialUnpaidByVendor(purchases ?? [], txs).total };
       const vat = vatBasisFrom(purchases ?? [], undefined, hometaxSettled(month, todayStr()) ? hometaxMonth(hometax, month, purchases ?? []) : null, txs);
       const ps = pnlSales(month, daily, sales, history, txs);
       const pnl0 = computePnl(txs, ps.sales, { hourly: summary.labor, salary: labor.salary, insurance: labor.insurance }, material, fixedCostGaps(fixedCosts ?? [], txs, month), vat);

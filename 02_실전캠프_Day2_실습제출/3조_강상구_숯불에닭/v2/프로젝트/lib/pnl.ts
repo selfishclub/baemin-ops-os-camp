@@ -77,9 +77,11 @@ const pct = (amount: number, revenue: number) => (revenue > 0 ? round1((amount /
 //  materialPurchases: 그 달 매입 영수증의 재료비 합계(원재료비 + 기타재료비).
 //    통장에서 나간 재료비보다 많으면 그 차이를 "아직 안 낸 재료비"로 매출원가에 더한다.
 //    9월에 받은 재료값을 10월에 내더라도 그 재료비는 9월 원가여서 그렇다 (인건비를 어림으로 채우는 것과 같은 이치).
+//    { unpaid } 로 넘기면 거래처별로 이미 센 외상을 그대로 쓴다 (lib/costing/materialUnpaid.ts — 영수증 없는 결제가
+//    다른 거래처 외상을 깎지 않게. 손익 화면은 이쪽을 쓴다)
 //  fixedGaps: 매달 나가는 고정비 중 아직 통장에서 안 나간 몫 (lib/fixedCosts.ts)
 //  vat: 넘기면 공급가 손익 (lib/vatBasis.ts). 안 넘기면 예전처럼 전부 부가세 포함, 낸 부가세는 세금과공과
-export function computePnl(all: Transaction[], sales: ChannelSale[], estimate?: LaborEstimate, materialPurchases = 0, fixedGaps: FixedCostGap[] = [], vat?: VatBasis): Pnl {
+export function computePnl(all: Transaction[], sales: ChannelSale[], estimate?: LaborEstimate, materialPurchases: number | { unpaid: number } = 0, fixedGaps: FixedCostGap[] = [], vat?: VatBasis): Pnl {
   const supplyOf = (n: number) => n / (1 + VAT_RATE);
   let inputVat = 0;
   let vatPaid = 0;
@@ -158,7 +160,7 @@ export function computePnl(all: Transaction[], sales: ChannelSale[], estimate?: 
   // 아직 안 낸 재료비 (주류 월말 결제, 거래처 외상, 다음 달 10일에 내는 대금).
   // 매입 영수증에는 있는데 통장에서 아직 안 나간 몫을 그 달 원가로 더한다.
   const paidMaterial = [...(byMajor.get("매출원가")?.values() ?? [])].reduce((a, b) => a + b, 0);
-  const materialUnpaid = Math.max(0, Math.round(materialPurchases - paidMaterial));
+  const materialUnpaid = typeof materialPurchases === "number" ? Math.max(0, Math.round(materialPurchases - paidMaterial)) : Math.max(0, Math.round(materialPurchases.unpaid));
   if (materialUnpaid > 0) {
     const m = byMajor.get("매출원가") ?? new Map<string, number>();
     m.set("아직 안 낸 재료비 (외상)", (m.get("아직 안 낸 재료비 (외상)") ?? 0) + materialUnpaid);
