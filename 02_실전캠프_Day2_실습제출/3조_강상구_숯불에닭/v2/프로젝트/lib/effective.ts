@@ -19,7 +19,10 @@ export function effectiveChannelSales(
   const out: ChannelSale[] = [];
   for (const c of channels.filter((x) => x.active)) {
     const s = saved.find((x) => x.channel === c.id);
-    if (s && s.orders > 0) {
+    // 저장한 월 합계가 일별 합계보다 작으면 달 중간에 멈춘 값이다 — 일별을 쓴다.
+    // (2026-11: 중순에 저장된 배민 1,472,000·쿠팡 683,500 이 일별 2,995,500·1,485,000 을 덮어
+    //  손익의 배달 매출이 절반으로 나왔다.) 정산명세서 금액처럼 일별보다 크거나 같으면 그대로 쓴다.
+    if (s && s.orders > 0 && s.orders >= (totals[c.id] ?? 0)) {
       out.push({ ...s, unsettled: s.unsettled ?? null });
       continue;
     }
@@ -35,6 +38,6 @@ export function effectiveChannelSales(
     out.push({ month, channel: c.id, name: c.name, orders, deposit: st.deposited + pendingDeposit, count: 0, unsettled: pendingDeposit });
   }
   // 저장돼 있지만 채널 설정에서 꺼진(또는 v1 이름인) 줄도 손익에는 넣는다
-  for (const s of saved) if (s.orders > 0 && !out.some((x) => x.channel === s.channel)) out.push({ ...s, unsettled: s.unsettled ?? null });
+  for (const s of saved) if (s.orders > 0 && !out.some((x) => x.channel === s.channel) && !channels.some((c) => c.id === s.channel && c.active)) out.push({ ...s, unsettled: s.unsettled ?? null });
   return out;
 }
