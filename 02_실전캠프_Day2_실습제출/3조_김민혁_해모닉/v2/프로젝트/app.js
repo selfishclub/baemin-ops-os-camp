@@ -686,7 +686,7 @@ const App = (() => {
     }
     const salesT = S.templates.find((t) => t.ev === 'money');
     const sales = salesT ? day.inst[salesT.id] : null;
-    if (sales && sales.s === 'done' && sales.ev != null) extra.push(`매출 ${Number(sales.ev).toLocaleString('ko-KR')}원`);
+    if (sales && sales.s === 'done' && sales.ev != null && !salesHidden(key)) extra.push(`매출 ${Number(sales.ev).toLocaleString('ko-KR')}원`);
     if (extra.length) L.push('', extra.join(' · '));
 
     const r = rosterOf(key);
@@ -2017,7 +2017,7 @@ const App = (() => {
       <button class="ck" data-act="toggle" data-id="${tid}" aria-label="${esc(t.title)} 완료"${opt.isFuture ? ' disabled' : ''}>${rec.s === 'done' ? '✓' : rec.s === 'skip' ? '–' : ''}</button>
       <button class="tcMain" data-act="cardOpen" data-id="${tid}">
         <div class="tcTitle"><span class="chip ${rc}">${role}</span>${esc(t.title)}${t.crit ? '<span class="chip crit">중요</span>' : ''}${typeof HEAVY_TASKS !== 'undefined' && HEAVY_TASKS.has(tid) ? '<span class="chip heavy" title="몸을 많이 쓰는 일">💪</span>' : ''}${rep.t === 'weekly' ? `<span class="chip wk">주 ${rep.days.length}회 · ${repDays(t)}</span>` : ''}${late ? '<span class="chip late">지연</span>' : ''}${missed ? '<span class="chip missed">미완료</span>' : ''}</div>
-        ${rec.s === 'done' ? `<div class="tcBy ok">${rec.by ? esc(rec.by) + ' · ' : ''}${rec.at || ''}${rec.ev != null ? ` · ${t.ev === 'deaths' || typeof rec.ev === 'object' ? esc(deathsLabel(rec.ev)) : esc(t.evLabel || '입력') + ' ' + esc(rec.ev)}` : ''}</div>` : ''}
+        ${rec.s === 'done' ? `<div class="tcBy ok">${rec.by ? esc(rec.by) + ' · ' : ''}${rec.at || ''}${rec.ev != null ? ` · ${t.ev === 'money' && salesHidden(key) ? '매출 입력됨' : t.ev === 'deaths' || typeof rec.ev === 'object' ? esc(deathsLabel(rec.ev)) : esc(t.evLabel || '입력') + ' ' + esc(rec.ev)}` : ''}</div>` : ''}
         ${rec.s === 'skip' ? (rec.auto ? `<div class="tcBy auto">자동 완료 — ${esc(rec.reason || '')}</div>` : `<div class="tcBy warn">건너뜀 — ${esc(rec.reason || '')}</div>`) : ''}
         ${rec.note ? `<div class="tcNote">📝 ${esc(rec.note)}</div>` : (rec.s === 'done' && !rec.auto && !opt.isFuture ? `<div class="tcNote empty">📝 메모 없음</div>` : '')}
         <div class="tcBody">
@@ -2567,10 +2567,10 @@ const App = (() => {
     </div>`;
     h += `<div class="cards m4">
       <div class="card"><div class="cl">이번 달 식자재 매입</div><div class="cv sm2">${fmtWon(total)}</div><div class="cs">${list.length}건</div></div>
-      <div class="card"><div class="cl">이번 달 매출</div><div class="cv sm2">${sales ? fmtWon(sales) : '–'}</div><div class="cs">매출 입력 기준</div></div>
+      ${staffLocked() ? '' : `<div class="card"><div class="cl">이번 달 매출</div><div class="cv sm2">${sales ? fmtWon(sales) : '–'}</div><div class="cs">매출 입력 기준</div></div>
       <div class="card${sales && total / sales > 0.2 ? ' warn' : ''}"><div class="cl">식자재 원가율</div>
         <div class="cv">${sales ? Math.round(total / sales * 100) : '–'}<small>${sales ? '%' : ''}</small></div>
-        <div class="cs">식자재 매입 ÷ 매출 (갑각류 제외)</div></div>
+        <div class="cs">식자재 매입 ÷ 매출 (갑각류 제외)</div></div>`}
       <div class="card"><div class="cl">최다 분류</div>
         <div class="cv sm2">${Object.keys(byCat).length ? Object.entries(byCat).sort((a, b) => b[1] - a[1])[0][0] : '–'}</div></div>
     </div>`;
@@ -4254,6 +4254,9 @@ const App = (() => {
   const curMonth = () => dateKey().slice(0, 7);
   const whoNow = () => (S.ui.whoDate === dateKey() ? S.ui.who : '') || '';
 
+  /* 직원(사장님 모드 아님)은 매출을 입력만 한다 — 월 합계는 물론, 날마다의 금액도 모으면 월 매출이 되므로
+     오늘·어제 것(방금 입력한 것을 고칠 수 있게)만 보이고 그보다 오래된 날의 금액은 가린다 (사장님 요청 2026-12-02) */
+  const salesHidden = (k) => staffLocked() && !!k && k < shift(dateKey(), -1);
   /* 한 달 매출 — 매출 입력이 우선, 없는 날은 마감 루틴 완료 창에 적은 금액(ev)으로 보충 */
   function monthSales(m) {
     let sum = 0; const seen = new Set();
@@ -4360,6 +4363,7 @@ const App = (() => {
     if (r && r.s === 'done') r.ev = salesTotal(S.sales[k]);
   }
   function salesForm(k) {
+    if (k && salesOf(k) && salesHidden(k)) { banner('이 날 매출은 사장님만 볼 수 있습니다', '직원은 오늘·어제 입력한 것만 고칠 수 있습니다. 고칠 것이 있으면 사장님께 말씀해 주세요.'); return; }
     const cur = k ? salesOf(k) : null;
     modal(cur ? `${kdate(k)} 매출 수정` : '매출 입력', `
       <label>날짜<input type="date" id="sfD" value="${esc(k || dateKey())}" max="${dateKey()}"></label>
@@ -4369,6 +4373,7 @@ const App = (() => {
       const d = $('#sfD').value;
       if (!d || d > dateKey()) { alert('오늘까지의 날짜만 넣을 수 있습니다.'); return false; }
       const vals = readSalesFields(); if (!vals) return false;
+      if ((!cur || d !== k) && salesOf(d) && salesHidden(d)) { alert(`${kdate(d)} 매출은 이미 입력돼 있습니다. 지난 날짜를 고치는 것은 사장님만 할 수 있습니다.`); return false; }
       if ((!cur || d !== k) && salesOf(d)) { if (!confirm(`${kdate(d)} 매출이 이미 있습니다. 덮어쓸까요?`)) return false; }
       if (cur && d !== k) delete S.sales[k];
       saveSales(d, vals, 'input');
@@ -4378,9 +4383,25 @@ const App = (() => {
     syncKgTotals(); syncSalesTotals();
   }
 
+  function vSalesInStaff(m, dates) {
+    let h = `<div class="hd"><div><h2>매출 입력</h2><div class="sub keep">마감 때 "포스 마감·매출 정산"을 완료하면 여기에 쌓입니다. 빠진 날은 줄을 눌러 채우세요.</div></div>
+      <div class="mnav"><button class="dnav" data-act="smonthNav" data-d="-1" aria-label="이전 달">‹</button><span class="mtitle">${monthLabel(m)}</span><button class="dnav" data-act="smonthNav" data-d="1" aria-label="다음 달">›</button>
+        <button class="btn primary" data-act="salesAdd">+ 매출 입력</button></div></div>`;
+    h += `<div class="notice"><b>🔒 월 합계와 지난 날짜의 금액은 사장님만 볼 수 있습니다.</b><div class="hint keep">여기서는 입력했는지만 보입니다. 오늘·어제 입력한 것은 줄을 눌러 고칠 수 있고, 그보다 오래된 날을 고쳐야 하면 사장님께 말씀해 주세요.</div></div>`;
+    if (!dates.length) return h + `<div class="notice"><b>아직 오지 않은 달입니다.</b></div>`;
+    h += `<div class="tkLogWrap"><table class="tkLog"><thead><tr><th>날짜</th><th>상태</th><th>입력자</th></tr></thead><tbody>`;
+    dates.slice().reverse().forEach((k) => {
+      const r = salesOf(k), d = new Date(k + 'T00:00:00'), lb = `${k.slice(5)} ${WD[d.getDay()]}`;
+      if (!r) h += `<tr class="rowbtn empty" data-act="salesEdit" data-k="${k}"><td>${lb}</td><td><span class="chip missed">미입력</span> <small>눌러서 입력</small></td><td></td></tr>`;
+      else if (salesHidden(k)) h += `<tr><td>${lb}</td><td><span class="chip ok">입력됨 ✓</span></td><td>${esc(r.by || '')}</td></tr>`;
+      else h += `<tr class="rowbtn" data-act="salesEdit" data-k="${k}"><td>${lb}</td><td><span class="chip ok">입력됨 ✓</span> <small>눌러서 확인·수정</small></td><td>${esc(r.by || '')}</td></tr>`;
+    });
+    return h + `</tbody></table></div>`;
+  }
   function vSalesIn() {
     const m = S.ui.smonth || curMonth();
     const dates = monthDates(m).filter((k) => k <= dateKey());
+    if (staffLocked()) return vSalesInStaff(m, dates);
     const filled = dates.filter((k) => salesOf(k));
     let h = `<div class="hd"><div><h2>매출 입력</h2><div class="sub">마감 때 "포스 마감·매출 정산" 루틴을 완료하면 여기에 자동으로 쌓입니다. 빠진 날은 줄을 눌러 채우세요.</div></div>
       <div class="mnav"><button class="dnav" data-act="smonthNav" data-d="-1" aria-label="이전 달">‹</button><span class="mtitle">${monthLabel(m)}</span><button class="dnav" data-act="smonthNav" data-d="1" aria-label="다음 달">›</button>
@@ -6076,14 +6097,16 @@ const App = (() => {
     if (t.ev === 'deaths') b += `<div class="mlabel">폐사 마릿수 — 없으면 0 그대로 두세요</div>
       <div class="sprow">${SPECIES.map((sp, i) =>
         `<label class="sp">${esc(sp)}<input type="number" class="spNum" data-sp="${esc(sp)}" min="0" step="1" value="0" inputmode="numeric"></label>`).join('')}</div>`;
-    if (t.ev === 'money') b += `<div class="mlabel">오늘 매출 — 포스 마감 화면을 보고 적으세요 (회계 › 매출 입력에 그대로 쌓입니다)</div>` + salesFields(salesOf(key));
+    const moneyKeep = t.ev === 'money' && salesHidden(key) && !!salesOf(key);   // 직원 + 지난 날짜 + 이미 입력됨 → 금액을 보여 주지도 바꾸지도 않는다
+    if (moneyKeep) b += `<div class="notice">🔒 이 날 매출은 이미 입력돼 있습니다. 금액은 그대로 두고 완료만 표시합니다.</div>`;
+    else if (t.ev === 'money') b += `<div class="mlabel">오늘 매출 — 포스 마감 화면을 보고 적으세요 (회계 › 매출 입력에 그대로 쌓입니다)</div>` + salesFields(salesOf(key));
     if (t.ev === 'kakao') b += `<label class="chk"><input type="checkbox" id="evKakao"> 카톡방에 사진을 보냈습니다</label>
       <p class="hint">사진은 앱이 아니라 카톡방에 남습니다. 이상이 있던 날은 아래에 한 줄 적어두면 나중에 앱에서 바로 찾을 수 있습니다.</p>`;
     if (memoMode !== 'off') b += `<label>어떻게 했나요 <span class="opt">${memoMode === 'req' ? '필수' : '선택'}</span><textarea id="evNote" rows="3" placeholder="${esc(t.notePh || (t.ev === 'deaths' || t.ev === 'kakao' || /수조|갑각류|염도/.test(t.title) ? '예: 수조 3번 온도 1도 내림 · 이끼 닦음 · 특이사항 없음' : '예: 룸 3번 벽 얼룩 세제로 닦음 · 부족한 것 채움 · 특이사항 없음'))}">${pre}</textarea></label>
       <p class="hint" style="margin-top:4px">한 줄이면 됩니다. 무엇을 어떻게 했는지, 평소와 다른 점이 있었는지. 체크만 하면 나중에 아무도 모릅니다.</p>`;
     else if (t.note || t.ev === 'kakao') b += `<label>메모 <span class="opt">선택</span><textarea id="evNote" rows="2" placeholder="이상 있을 때만 적으세요">${pre}</textarea></label>`;
 
-    setTimeout(() => { if (t.ev === 'money') { syncKgTotals(); syncSalesTotals(); } }, 0);
+    setTimeout(() => { if (t.ev === 'money' && !moneyKeep) { syncKgTotals(); syncSalesTotals(); } }, 0);
     modal(t.title, b, () => {
       const out = {};
       if (ask) {
@@ -6091,7 +6114,8 @@ const App = (() => {
         if (!sel) { alert('누가 했는지 골라 주세요.'); return false; }
         out.by = sel.dataset.whosel;
       }
-      if (t.ev === 'money') {
+      if (moneyKeep) out.ev = salesTotal(salesOf(key));
+      else if (t.ev === 'money') {
         const vals = readSalesFields(); if (!vals) return false;
         saveSales(key, vals, 'task'); if (out.by) S.sales[key].by = out.by;
         out.ev = salesTotal(vals);
