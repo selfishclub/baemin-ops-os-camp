@@ -82,6 +82,7 @@ const Store = (() => {
   }
 
   async function localPut(k, v) {
+    if (k.startsWith('state:') && rpcDocs === true) v = stripDoc(v);   // 이 기기에 남는 사본에는 매출·급여를 두지 않는다 (사장님 모드로 받은 것도). 옛 서버에서는 하지 않는다 — 가린 사본이 표에 그대로 올라가면 안 된다
     let done = false;
     if (mode === 'idb') done = await idbSet(k, v);
     if (!done) {
@@ -115,14 +116,79 @@ const Store = (() => {
   }
 
   let lastGetFailed = false;   // 마지막 cloudGet 이 "서버에 없음"(false)인지 "읽기 실패"(true)인지
+  /* ── 매출·급여 분리 (2026-12-02 사장님 결정) ──
+     매장 문서(state:…)는 서버 함수 doc_get / doc_put 으로만 드나든다. 사장님 비밀번호(해시)를 x-owner-key 머리글로 달고 가면
+     서버가 확인하고 전부 내주고, 아니면 지난 매출·급여·시급을 뺀 사본(_stripped)을 준다. 직원 기기가 보낸 문서는 서버가 그 부분을 되살려 저장한다.
+     비밀번호 해시는 이 탭(sessionStorage)에만 두고, 사장님 모드를 잠그면 지운다. 서버에 이 함수들이 아직 없으면(rpcDocs=false) 예전처럼 표를 직접 쓴다 */
+  let ownerKey = ''; try { ownerKey = sessionStorage.getItem('hm.ownerKey') || ''; } catch (_) { /* 무시 */ }
+  let rpcDocs = null;   // null 아직 모름 · true 새 서버 · false 옛 서버
+  const noFn = (e) => !!e && (e.code === 'PGRST202' || /Could not find the function/i.test(e.message || ''));
+  function ownerUse(h) {
+    ownerKey = h || '';
+    try { if (ownerKey) sessionStorage.setItem('hm.ownerKey', ownerKey); else sessionStorage.removeItem('hm.ownerKey'); } catch (_) { /* 무시 */ }
+  }
+  function ownerLost() { if (!ownerKey) return; ownerUse(''); document.dispatchEvent(new Event('owner-lost')); }   // 비밀번호가 바뀌었거나 잠겼다 — 앱이 사장님 모드를 닫는다
+  const kstDay = (off) => new Date(Date.now() + 9 * 3600e3 + (off || 0) * 864e5).toISOString().slice(0, 10);
+  /* 서버 doc_strip 과 같은 규칙 — 이 기기 캐시에 넣기 전, 사장님 모드를 잠글 때 쓴다 */
+  function stripDoc(v) {
+    if (!v || typeof v !== 'object') return v;
+    const y = kstDay(-1), c = { ...v, _stripped: true };
+    if (v.sales && typeof v.sales === 'object') { c.sales = {}; Object.keys(v.sales).forEach((d) => { const r = v.sales[d] || {}; c.sales[d] = d >= y ? r : { by: r.by || '', at: r.at || '', hidden: true }; }); }
+    delete c.payroll;
+    if (Array.isArray(v.staff)) c.staff = v.staff.map((st) => { if (!st || typeof st !== 'object' || !('pay' in st)) return st; const x = { ...st }; delete x.pay; return x; });
+    const mt = (Array.isArray(v.templates) ? v.templates : []).find((t) => t && t.ev === 'money');
+    if (mt && v.days && typeof v.days === 'object') {
+      c.days = {};
+      Object.keys(v.days).forEach((d) => { const day = v.days[d], r = day && day.inst && day.inst[mt.id];
+        if (d < y && r && r.ev != null) { const r2 = { ...r }; delete r2.ev; c.days[d] = { ...day, inst: { ...day.inst, [mt.id]: r2 } }; } else c.days[d] = day; });
+    }
+    return c;
+  }
+  /* 서버에서 한 문서 읽기 → { doc, base } (base = 서버의 saved_at, 조건부 저장에 쓴다) · 없으면 null · 실패하면 throw */
+  async function srvRead(k) {
+    if (k.startsWith('state:') && rpcDocs !== false) {
+      const { data, error } = await supa.client.rpc('doc_get', { p_key: k });
+      if (!error) {
+        rpcDocs = true;
+        if (!data || !data.doc) return null;
+        if (ownerKey && data.doc._stripped) ownerLost();   // 비밀번호를 달았는데 가린 사본이 왔다 = 비밀번호가 바뀌었다
+        return { doc: data.doc, base: Number(data.saved_at) || 0 };
+      }
+      if (noFn(error)) rpcDocs = false;
+      else if (ownerKey && /여러 번 틀렸/.test(error.message || '')) { ownerLost(); return srvRead(k); }
+      else throw error;
+    }
+    const { data, error } = await supa.client.from('docs').select('doc, saved_at').eq('key', k).maybeSingle();
+    if (error) throw error;
+    if (!data || !data.doc) { if (k.startsWith('state:')) rpcDocs = null; return null; }   // 옛 방식으로 안 보이면, 그사이 서버가 새 방식으로 바뀌었을 수 있다 — 다음에 다시 확인
+    return { doc: data.doc, base: Number(data.saved_at) || 0 };
+  }
+  /* 서버에 쓰기 — base 가 null/undefined 면 새 문서. 돌려주는 값: true 저장됨 · false 그사이 다른 기기가 저장함(다시 읽어 합칠 것) */
+  async function srvWrite(k, v, base) {
+    const at = v.savedAt || Date.now();
+    if (k.startsWith('state:') && rpcDocs === true) {
+      const { data, error } = await supa.client.rpc('doc_put', { p_key: k, p_doc: noUi(v), p_base: base == null ? null : base });
+      if (error) { if (ownerKey && /여러 번 틀렸/.test(error.message || '')) ownerLost(); throw error; }
+      return data != null;
+    }
+    const row = { doc: noUi(v), saved_at: at, updated_at: new Date().toISOString() };
+    if (base === undefined || base === null) {
+      const { error } = await supa.client.from('docs').upsert({ key: k, ...row }, { onConflict: 'key' });
+      if (error) { if (k.startsWith('state:')) rpcDocs = null; throw error; }
+      return true;
+    }
+    const { data, error } = await supa.client.from('docs').update(row).eq('key', k).eq('saved_at', base).select('key');
+    if (error) throw error;
+    if ((!data || !data.length) && k.startsWith('state:')) rpcDocs = null;
+    return !!(data && data.length);
+  }
   async function cloudGet(k, known) {
     if (supa) {
       try {
         lastGetFailed = false;
-        const { data, error } = await supa.client.from('docs').select('doc, saved_at').eq('key', k).maybeSingle();
-        if (error) throw error;
-        if (!data || !data.doc) return null;
-        const doc = data.doc; if (doc.savedAt == null) doc.savedAt = Number(data.saved_at) || 0;
+        const r = await srvRead(k);
+        if (!r) return null;
+        const doc = r.doc; if (doc.savedAt == null) doc.savedAt = r.base;
         if (cloudErr) { cloudErr = null; document.dispatchEvent(new Event('cloud-status')); }
         return doc;
       } catch (e) { lastGetFailed = true; cloudFail(e); return null; }
@@ -162,10 +228,10 @@ const Store = (() => {
     if (!(k.startsWith('state:') || k.startsWith('shared:'))) return { v, base: undefined };
     let base = null, same = false;
     try {
-      const { data, error } = await supa.client.from('docs').select('doc, saved_at').eq('key', k).maybeSingle();
-      if (error) throw Object.assign(new Error('서버 최신본을 읽지 못해 저장을 미룹니다: ' + (error.message || '')), { defer: true });
+      let data;
+      try { data = await srvRead(k); } catch (error) { throw Object.assign(new Error('서버 최신본을 읽지 못해 저장을 미룹니다: ' + ((error && error.message) || '')), { defer: true }); }
       if (!data || !data.doc) { staleLocal.delete(k); return { v, base: null }; }   // 서버에 아직 없는 문서 — 처음 올리는 것
-      base = Number(data.saved_at) || 0;
+      base = data.base;
       const srv = data.doc, srvAt = srv.savedAt || base;
       const mustMerge = staleLocal.has(k);   // 캐시로 연 기기 — 서버본을 본 적이 없으니 무조건 합친다
       if (!mustMerge && (srvAt === (lastUp[k] || 0) || srvAt === v.savedAt)) return { v, base };   // 서버가 내가 마지막으로 맞춘 그 판 그대로
@@ -201,17 +267,11 @@ const Store = (() => {
         for (let attempt = 0; ; attempt++) {
           const r = await mergeBeforePut(k, v); v = r.v;
           if (r.same) { lastUp[k] = v.savedAt; break; }   // 서버에 이미 같은 내용이 있다
-          const row = { doc: noUi(v), saved_at: v.savedAt || Date.now(), updated_at: new Date().toISOString() };
-          if (r.base === undefined || r.base === null) {     // 새 문서(또는 합치지 않는 문서) — 예전처럼
-            const { error } = await supa.client.from('docs').upsert({ key: k, ...row }, { onConflict: 'key' });
-            if (error) throw error;
-          } else {                                           // 서버가 아직 내가 읽은 그 판일 때만 덮어쓴다
-            const { data, error } = await supa.client.from('docs').update(row).eq('key', k).eq('saved_at', r.base).select('key');
-            if (error) throw error;
-            if (!data || !data.length) {                     // 그사이 다른 기기가 저장했다 — 다시 읽어 합친 뒤 올린다
-              if (attempt < 4) continue;
-              throw Object.assign(new Error('다른 기기 저장과 겹쳐 잠시 뒤 다시 올립니다'), { defer: true });
-            }
+          if (!v.savedAt) v.savedAt = Date.now();
+          const wrote = await srvWrite(k, v, r.base);        // 서버가 아직 내가 읽은 그 판일 때만 덮어쓴다 (새 문서는 그냥 넣는다)
+          if (!wrote) {                                      // 그사이 다른 기기가 저장했다 — 다시 읽어 합친 뒤 올린다
+            if (attempt < 4) continue;
+            throw Object.assign(new Error('다른 기기 저장과 겹쳐 잠시 뒤 다시 올립니다'), { defer: true });
           }
           lastUp[k] = v.savedAt;
           break;
@@ -271,7 +331,11 @@ const Store = (() => {
   }
 
   /* 어떤 경로로 읽든 이름 합치기를 적용한 문서를 돌려준다 — 다른 매장 문서(대시보드·랭킹·직원 명단 탭)도 합친 이름으로 보이게 (10/23) */
-  async function getDoc(k, readOnly) { const d = await getDoc0(k, readOnly); return d && Array.isArray(d.renames) && d.renames.length ? applyRenames(d) : d; }
+  async function getDoc(k, readOnly) {
+    let d = await getDoc0(k, readOnly);
+    if (d && k.startsWith('state:') && rpcDocs === true && !ownerKey && !d._stripped) d = stripDoc(d);   // 예전 캐시에 남아 있던 매출·급여가 화면 상태로 들어오지 않게
+    return d && Array.isArray(d.renames) && d.renames.length ? applyRenames(d) : d;
+  }
   async function getDoc0(k, readOnly) {
     const local = await localGet(k);
     if (!cloudOn() || !CLOUD_KEYS(k)) return local;
@@ -303,7 +367,10 @@ const Store = (() => {
       markSynced(k);
       return remote;
     }
-    if (local) { await cloudPut(k, local); markSynced(k); } // 로컬이 더 새것(오프라인에서 썼거나 첫 연결)이면 올린다
+    if (local) {   // 로컬이 더 새것(오프라인에서 썼거나 첫 연결)이면 올린다
+      await cloudPut(k, local); markSynced(k);
+      if (ownerKey && supa && k.startsWith('state:')) { const full = await cloudGet(k, null); if (full) return full; }   // 사장님 모드면 캐시(가린 사본) 대신 서버의 전부를 쓴다
+    }
     return local;
   }
 
@@ -413,8 +480,14 @@ const Store = (() => {
       notified: { ...(o.notified || {}), ...(n.notified || {}) },
     });
     ['days', 'sales', 'roster', 'sched', 'payroll', 'hygiene', 'blobs', 'deadUse'].forEach((f) => {
-      const v = unionObj(newer[f], older[f], f === 'days' ? mergeDay : f === 'deadUse' ? (a2, b2) => ((b2.u || 0) > (a2.u || 0) ? b2 : a2) : null); if (v !== undefined) out[f] = v;
+      const v = unionObj(newer[f], older[f], f === 'days' ? mergeDay : f === 'deadUse' ? (a2, b2) => ((b2.u || 0) > (a2.u || 0) ? b2 : a2)
+        : f === 'sales' ? (a2, b2) => (!a2 || !b2 ? (a2 || b2) : a2.hidden !== b2.hidden ? (a2.hidden ? b2 : a2) : (String(b2.at || '') > String(a2.at || '') ? b2 : a2)) : null); if (v !== undefined) out[f] = v;   // sales: "숨김" 표시는 진짜 기록을 덮지 않고, 둘 다 진짜면 나중에 입력한 쪽(at)
     });
+    if ((newer._stripped || older._stripped) && Array.isArray(out.staff)) {   // 가린 사본 쪽 직원 항목이 이겨도 시급·월급은 남긴다
+      const payOf = {}; [older.staff, newer.staff].forEach((l) => (l || []).forEach((st) => { if (st && st.pay && st.id != null) payOf[st.id] = st.pay; }));
+      out.staff = out.staff.map((st) => (st && !st.pay && payOf[st.id] ? { ...st, pay: payOf[st.id] } : st));
+    }
+    if (newer._stripped || older._stripped) out._stripped = true;
     /* 설정은 최신 쪽이 이기되, 최신 쪽에 비어 있는 값(봇 토큰·대화방·PIN 등)은 예전 값을 지우지 않는다.
        (2026-10-07 안산점 토큰이 새 기기 연결 때 빈 값으로 덮인 사고 뒤 추가) */
     if (newer.settings || older.settings) {
@@ -555,7 +628,13 @@ const Store = (() => {
   const deviceLink = () => { const k = devKey(); return k ? location.origin + location.pathname + '?dk=' + k : ''; };
   function mkClient(cfg) {
     const k = devKey();
-    return window.supabase.createClient(cfg.url, cfg.key, { auth: { persistSession: true, autoRefreshToken: true }, global: { headers: k ? { 'x-device-key': k } : {} } });
+    const withOwner = (input, init) => {   // 사장님 모드가 열려 있을 때만, 기록을 다루는 요청(/rest/)에만 비밀번호 해시를 단다
+      const url = typeof input === 'string' ? input : ((input && input.url) || '');
+      if (!ownerKey || url.indexOf('/rest/v1/') < 0) return fetch(input, init);
+      const h = new Headers((init && init.headers) || {}); h.set('x-owner-key', ownerKey);
+      return fetch(input, { ...(init || {}), headers: h });
+    };
+    return window.supabase.createClient(cfg.url, cfg.key, { auth: { persistSession: true, autoRefreshToken: true }, global: { headers: k ? { 'x-device-key': k } : {}, fetch: withOwner } });
   }
   async function connectSupa() {
     supa = null;
@@ -666,6 +745,31 @@ const Store = (() => {
       else if (r.error && r.error.code === 'P0001') return { err: r.error.message };   // 서버가 거절한 이유(한도 초과 · 미등록 기기)를 그대로 보여 준다
     } catch (_) { /* 표 기능이 없는 서버 — 기기 열쇠로 */ }
     return { token, ticket, devKey: devKey() };
+  }
+  /* 사장님 비밀번호 — 서버에 묻는다. legacy:true 면 서버가 아직 옛 방식(공용 문서의 해시와 앱이 직접 비교) */
+  async function ownerCheck(hash) {
+    if (!supa) return { legacy: true };
+    try {
+      const { data, error } = await supa.client.rpc('owner_check', { p_hash: hash });
+      if (error) { if (noFn(error)) return { legacy: true }; return { err: error.message || '확인하지 못했습니다' }; }
+      return { ok: data === true };
+    } catch (e) { return { err: '서버에 닿지 못했습니다. 인터넷을 확인해 주세요.' }; }
+  }
+  async function ownerSetPw(newHash, curHash) {
+    if (!supa) return { legacy: true };
+    try {
+      const { error } = await supa.client.rpc('owner_set', { p_old: curHash || ownerKey || '', p_new: newHash });
+      if (error) { if (noFn(error)) return { legacy: true }; return { err: error.message || '바꾸지 못했습니다' }; }
+      return { ok: true };
+    } catch (e) { return { err: '서버에 닿지 못했습니다. 인터넷을 확인해 주세요.' }; }
+  }
+  /* 지금 매장 문서를 서버에서 새로 받는다 (사장님 모드를 열고 닫을 때) — 안 올린 변경은 먼저 올린다 */
+  async function refetch() {
+    await flush();
+    if (!supa || !curKey) return null;
+    const doc = await cloudGet(curKey, null);
+    if (doc) { lastUp[curKey] = doc.savedAt; lastSig[curKey] = docSig(doc); await localPut(curKey, doc); }
+    return doc;
   }
   async function myIp() { if (!supa) return ''; const { data } = await supa.client.rpc('req_ip'); return data || ''; }
   async function deviceRevoke(id) {
@@ -859,7 +963,7 @@ const Store = (() => {
   return {
     init, load, save, flush, setMeta, applyRenames, switchTo, dumpAll, restoreAll, loadStore, saveStore, loadShared, saveShared, watchShared,
     supaSetConfig, supaSignIn, supaSignOut, supaEvent, supaEvents, supaTgUpdates, watchDoc,
-    deviceRegister, deviceList, deviceRevoke, deviceHash, deviceForget, deviceLink, netList, netRevoke, myIp, deviceTouch, trainingDoc, trainingSave, credSave, credLoad, aiAuth, get credOk() { return credOk(); },
+    deviceRegister, deviceList, deviceRevoke, deviceHash, deviceForget, deviceLink, netList, netRevoke, myIp, deviceTouch, trainingDoc, trainingSave, credSave, credLoad, aiAuth, ownerUse, ownerCheck, ownerSetPw, refetch, stripDoc, get ownerKeyed() { return !!ownerKey; }, get rpcDocs() { return rpcDocs; }, get credOk() { return credOk(); },
     get supa() { const cfg = supaCfg || supaConfig(); return { configured: !!(cfg && cfg.url && cfg.key), url: cfg ? cfg.url : '', signedIn: !!supa, anon: !!(supa && supa.anon), deviceOk: supa ? supa.deviceOk !== false : true, device: !!devKey(), viaNet: !!(supa && supa.viaNet), email: supa ? supa.email : '', libLoaded: !!(window.supabase && window.supabase.createClient) }; },
     get mode() { return mode; },
     get ok() { return writable; },

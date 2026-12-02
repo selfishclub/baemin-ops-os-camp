@@ -156,13 +156,24 @@ const App = (() => {
   const OWNER_IDLE_MS = 5 * 60 * 1000;
   let ownerUntil = 0; try { ownerUntil = Number(sessionStorage.getItem('hm.ownerUntil') || 0); } catch (_) { /* 무시 */ }
   const ownerOn = () => Date.now() < ownerUntil;
-  const ownerPwSet = () => !!(typeof SH !== 'undefined' && SH && SH.owner && SH.owner.hash);
+  const ownerPwSet = () => !!(typeof SH !== 'undefined' && SH && SH.owner && (SH.owner.hash || SH.owner.set));   // set: 해시는 서버 표에만 있고 "설정됨"만 공용 문서에 남는다 (12/02)
+  /* 사장님 모드를 열고 닫을 때 매장 문서를 서버에서 다시 받는다 — 열면 매출·급여까지, 닫으면 가린 사본 (서버가 비밀번호를 확인) */
+  async function ownerSwap() {
+    let d = null; try { d = await Store.refetch(); } catch (_) { /* 무시 */ }
+    if (d) { const ui = S.ui; S = d; S.ui = ui; hydrate(true); }
+    else if (!Store.ownerKeyed && Store.rpcDocs) { const ui = S.ui; S = Store.stripDoc(S); S.ui = ui; }   // 서버에 못 닿아도 잠글 때는 이 화면에서 지운다
+    dashDocs = {}; dashAt = 0; otherDoc = null;   // 다른 매장 사본도 다시 받는다
+    render();
+  }
+  document.addEventListener('owner-lost', () => { if (ownerOn()) ownerLock(true, '비밀번호가 바뀌었거나 여러 번 틀려 잠겼습니다. 다시 열어 주세요.'); });
   function ownerExtend() { ownerUntil = Date.now() + OWNER_IDLE_MS; try { sessionStorage.setItem('hm.ownerUntil', String(ownerUntil)); } catch (_) { /* 무시 */ } }
-  function ownerLock(auto) {
+  function ownerLock(auto, why) {
     ownerUntil = 0; try { sessionStorage.removeItem('hm.ownerUntil'); } catch (_) { /* 무시 */ }
     if (!$('#modal').hidden) closeModal();
     render();
-    banner(auto ? '사장님 모드가 잠겼습니다' : '사장님 모드를 잠갔습니다', auto ? '5분 동안 사용이 없어 자동으로 잠갔습니다.' : '다시 열려면 비밀번호를 넣으세요.');
+    banner(auto ? '사장님 모드가 잠겼습니다' : '사장님 모드를 잠갔습니다', why || (auto ? '5분 동안 사용이 없어 자동으로 잠갔습니다.' : '다시 열려면 비밀번호를 넣으세요.'));
+    /* 안 올린 변경을 사장님 자격으로 먼저 올리고 → 비밀번호를 지우고 → 가린 사본을 다시 받는다 */
+    Store.flush().catch(() => {}).then(() => { Store.ownerUse(''); return ownerSwap(); });
   }
   async function hashPw(pw) {
     const data = new TextEncoder().encode('haemonic-owner:' + pw);
@@ -175,9 +186,14 @@ const App = (() => {
     modal('사장님 모드 열기', `<label>사장님 비밀번호<input id="owP" type="password" autocomplete="current-password"></label>
       <p class="hint">맞으면 인사관리 · 운영 · 서비스 교육 · 회계 · 설정이 열리고, 할 일 순서도 바꿀 수 있습니다. <b>5분 동안 사용이 없으면 자동으로 잠깁니다.</b></p>`, () => {
       const v = $('#owP').value; if (!v) return false;
-      hashPw(v).then((h) => {
-        if (h !== SH.owner.hash) { alert('비밀번호가 다릅니다.'); const i = $('#owP'); if (i) { i.value = ''; i.focus(); } return; }
-        ownerExtend(); closeModal(); render();
+      hashPw(v).then(async (h) => {
+        const r = await Store.ownerCheck(h);   // 서버가 확인한다. 옛 서버(legacy)면 공용 문서의 해시와 비교
+        if (r.err) { alert(r.err); return; }
+        if (!(r.legacy ? (SH.owner && h === SH.owner.hash) : r.ok)) { alert('비밀번호가 다릅니다.'); const i = $('#owP'); if (i) { i.value = ''; i.focus(); } return; }
+        await Store.flush().catch(() => {});      // 가린 사본 상태의 변경을 먼저 올린 뒤
+        Store.ownerUse(r.legacy ? '' : h);        // 이 탭의 요청에 비밀번호를 달고
+        ownerExtend(); closeModal();
+        await ownerSwap();                         // 매출·급여까지 든 문서를 받는다
         if (typeof then === 'function') { then(); return; }
         window.scrollTo(0, 0);
         banner('사장님 모드', '5분 동안 사용이 없으면 자동으로 잠깁니다. 왼쪽 아래에서 바로 잠글 수도 있습니다.');
@@ -191,15 +207,20 @@ const App = (() => {
     modal(has ? '사장님 비밀번호 바꾸기' : '사장님 비밀번호 만들기', `
       <p class="hint" style="margin-top:0">${has ? '새 비밀번호를 넣습니다. 안산점·안양점에 같이 적용됩니다.' : '아직 비밀번호가 없습니다. 지금 만드는 비밀번호로 사장님 전용 메뉴(인사관리·운영·서비스 교육·회계·설정)가 잠기고, 안산점·안양점에 같이 적용됩니다. 직원에게는 알려주지 마세요.'}</p>
       ${needCur ? `<label>현재 비밀번호<input id="owCur" type="password" autocomplete="current-password"></label>` : ''}
-      <label>새 비밀번호 (4자 이상, 숫자만도 됨)<input id="owNew" type="password" autocomplete="new-password"></label>
+      <label>새 비밀번호 (8자 이상)<input id="owNew" type="password" autocomplete="new-password"></label>
       <label>새 비밀번호 한 번 더<input id="owNew2" type="password" autocomplete="new-password"></label>`, () => {
       const n = $('#owNew').value, n2 = $('#owNew2').value;
-      if (n.length < 4) { alert('4자 이상으로 넣어 주세요.'); return false; }
+      if (n.length < 8) { alert('8자 이상으로 넣어 주세요. 이 비밀번호로 매출·급여가 열리므로 짧으면 위험합니다.'); return false; }
       if (n !== n2) { alert('두 번 넣은 비밀번호가 서로 다릅니다.'); return false; }
       (async () => {
-        if (needCur) { const c = $('#owCur').value; if (await hashPw(c) !== SH.owner.hash) { alert('현재 비밀번호가 다릅니다.'); return; } }
-        SH.owner = { hash: await hashPw(n), at: Date.now() }; saveShared();
-        ownerExtend(); closeModal(); render();
+        const nh = await hashPw(n), ch = needCur ? await hashPw($('#owCur').value) : '';
+        const r = await Store.ownerSetPw(nh, ch);   // 서버 표에 저장. 옛 서버(legacy)면 예전처럼 공용 문서에
+        if (r.err) { alert(r.err); return; }
+        if (r.legacy) {
+          if (needCur && ch !== SH.owner.hash) { alert('현재 비밀번호가 다릅니다.'); return; }
+          SH.owner = { hash: nh, at: Date.now() }; saveShared();
+        } else { SH.owner = { set: true, at: Date.now() }; Store.ownerUse(nh); }
+        ownerExtend(); closeModal(); await ownerSwap();
         banner(has ? '비밀번호를 바꿨습니다' : '사장님 비밀번호를 만들었습니다', '지금은 사장님 모드입니다. 5분 동안 사용이 없으면 잠깁니다.');
       })();
       return false;
@@ -4256,7 +4277,7 @@ const App = (() => {
 
   /* 직원(사장님 모드 아님)은 매출을 입력만 한다 — 월 합계는 물론, 날마다의 금액도 모으면 월 매출이 되므로
      오늘·어제 것(방금 입력한 것을 고칠 수 있게)만 보이고 그보다 오래된 날의 금액은 가린다 (사장님 요청 2026-12-02) */
-  const salesHidden = (k) => staffLocked() && !!k && k < shift(dateKey(), -1);
+  const salesHidden = (k) => !!k && ((staffLocked() && k < shift(dateKey(), -1)) || !!(((S.sales || {})[k]) || {}).hidden);   // hidden: 서버가 금액을 빼고 준 날
   /* 한 달 매출 — 매출 입력이 우선, 없는 날은 마감 루틴 완료 창에 적은 금액(ev)으로 보충 */
   function monthSales(m) {
     let sum = 0; const seen = new Set();
@@ -4401,7 +4422,7 @@ const App = (() => {
   function vSalesIn() {
     const m = S.ui.smonth || curMonth();
     const dates = monthDates(m).filter((k) => k <= dateKey());
-    if (staffLocked()) return vSalesInStaff(m, dates);
+    if (staffLocked() || S._stripped) return vSalesInStaff(m, dates);   // _stripped: 서버가 매출·급여를 빼고 준 사본 (사장님 모드가 아님)
     const filled = dates.filter((k) => salesOf(k));
     let h = `<div class="hd"><div><h2>매출 입력</h2><div class="sub">마감 때 "포스 마감·매출 정산" 루틴을 완료하면 여기에 자동으로 쌓입니다. 빠진 날은 줄을 눌러 채우세요.</div></div>
       <div class="mnav"><button class="dnav" data-act="smonthNav" data-d="-1" aria-label="이전 달">‹</button><span class="mtitle">${monthLabel(m)}</span><button class="dnav" data-act="smonthNav" data-d="1" aria-label="다음 달">›</button>
@@ -7255,6 +7276,7 @@ const App = (() => {
   }
 
   async function start() {
+    if (!ownerOn()) Store.ownerUse('');   // 사장님 모드가 끝난 탭에 비밀번호가 남아 있지 않게
     await Store.init();
     const spx = Store.supa || {};
     if (spx.signedIn && spx.deviceOk === false) {
