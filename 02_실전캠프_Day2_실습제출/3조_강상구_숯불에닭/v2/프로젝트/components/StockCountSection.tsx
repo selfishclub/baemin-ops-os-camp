@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import StockSharePanel from "@/components/StockSharePanel";
 import { Notice } from "@/components/ui";
 import { todayStr } from "@/lib/daily";
 import { num, signed, won } from "@/lib/format";
@@ -8,7 +9,9 @@ import { monthLabel, prevMonth } from "@/lib/month";
 import { PURCHASES_KEY_PREFIX, type Purchase, unitLabel } from "@/lib/costing/purchases";
 import { guessPackSizes, isCountable, packLabel, packSizeOf, putStockLine, recommendCountable, valueStock } from "@/lib/costing/stock";
 import { ITEMS_KEY, STOCK_KEY_PREFIX, type Item, type StockCount, type StockCountLine } from "@/lib/costing/types";
-import { getStore } from "@/lib/storage";
+import { snapshotSyncEnabled } from "@/lib/snapshot";
+import { applyPicks } from "@/lib/stockShare";
+import { getStore, storageMode } from "@/lib/storage";
 
 // 월말 재고 실사 — 냉장고·창고에 남은 것을 박스 + 낱개로 적는다 (2026-11-01 사장님).
 // 여기 숫자는 손익을 바꾸지 않는다. 원가율 탭의 "재고 반영 원가율" 한 줄에만 쓴다.
@@ -38,18 +41,23 @@ export default function StockCountSection({ month, items, onItemsChange }: { mon
 
   useEffect(() => {
     const store = getStore();
+    let alive = true; // 달을 빨리 바꾸면 늦게 온 앞 달 자료가 이번 달에 얹히지 않게
     setLoaded(false);
     // 박스 환산은 최근 매입에서 뽑는다 — 석 달이면 넉넉하다
     const months = [month, prevMonth(month), prevMonth(prevMonth(month))];
     void (async () => {
       const [c, p] = await Promise.all([store.getSetting<StockCount>(STOCK_KEY_PREFIX + month), store.getSetting<StockCount>(STOCK_KEY_PREFIX + prevMonth(month))]);
       const ps = await Promise.all(months.map((m) => store.getSetting<Purchase[]>(PURCHASES_KEY_PREFIX + m)));
+      if (!alive) return;
       countRef.current = c ?? null;
       setCount(c ?? null);
       setPrev(p ?? null);
       setPurchases(ps.flatMap((x) => x ?? []));
       setLoaded(true);
     })();
+    return () => {
+      alive = false;
+    };
   }, [month]);
 
   const targets = useMemo(() => items.filter(isCountable), [items]);
@@ -67,6 +75,13 @@ export default function StockCountSection({ month, items, onItemsChange }: { mon
   /** 한 품목의 박스·낱개를 고친다 */
   async function setLine(itemId: string, patch: Partial<Omit<StockCountLine, "itemId">>) {
     await save(putStockLine(countRef.current, { month, countedOn: todayStr() }, itemId, patch));
+  }
+
+  /** 직원이 센 것 중 사장님이 고른 줄을 한 번에 넣는다 */
+  async function applyStaff(picks: StockCountLine[]) {
+    if (countRef.current && countRef.current.month !== month) throw new Error("달이 바뀌었어요. 다시 가져와 주세요.");
+    const next = applyPicks(countRef.current, { month, countedOn: todayStr() }, picks);
+    if (next) await save(next);
   }
 
   async function turnOnRecommended() {
@@ -110,6 +125,9 @@ export default function StockCountSection({ month, items, onItemsChange }: { mon
         </>
       ) : (
         <>
+          {storageMode() === "local" && snapshotSyncEnabled() && (
+            <StockSharePanel key={month} month={month} items={items} purchases={purchases} count={count} prev={prev} onApply={applyStaff} />
+          )}
           <label className="flex items-center gap-2 text-sm text-stone-600">
             센 날
             <input

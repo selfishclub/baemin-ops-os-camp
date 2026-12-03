@@ -66,7 +66,14 @@ const GROUPS: { title: string; hrefs: string[] }[] = [
 /** 하위 주소(/market/keywords)도 그 탭으로 본다 */
 const isActive = (pathname: string | null, href: string) => pathname === href || (href !== "/" && !!pathname?.startsWith(href + "/"));
 
+/** 직원 재고조사(/stock)는 장부와 떼어 놓는다 — 메뉴·로그인·사본 받기·자동 올리기를 아무것도 띄우지 않는다 */
 export default function AppShell({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  if (pathname === "/stock") return <main className="mx-auto w-full max-w-xl px-4 pb-10 pt-4">{children}</main>;
+  return <LedgerShell>{children}</LedgerShell>;
+}
+
+function LedgerShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const [month, setMonthState] = useState<Month | null>(null);
   const [title, setTitle] = useState(appTitle(null));
