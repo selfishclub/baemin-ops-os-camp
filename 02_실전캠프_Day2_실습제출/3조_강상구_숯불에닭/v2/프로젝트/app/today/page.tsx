@@ -307,10 +307,11 @@ export default function TodayPage() {
   // 수집기 자료로 그 날짜들의 배달앱 줄만 바꾼다 (카드·현금·근무는 그대로)
   async function applyFills() {
     const store = getStore();
+    const saved = await store.listAllDailySales();
     const byDate = new Map<string, { channel: string; amount: number }[]>();
     for (const f of fills) for (const d of f.set.days) byDate.set(d.date, [...(byDate.get(d.date) ?? []), { channel: f.channel, amount: d.amount }]);
     for (const [day, rows] of [...byDate].sort((a, b) => a[0].localeCompare(b[0]))) {
-      const keep = daily.sales.filter((x) => x.date === day && !rows.some((r) => r.channel === x.channel));
+      const keep = saved.filter((x) => x.date === day && !rows.some((r) => r.channel === x.channel));
       const mine: DailySale[] = rows.filter((r) => r.amount > 0).map((r) => ({ date: day, channel: r.channel, amount: r.amount }));
       await store.saveDailySales(day, [...keep, ...mine]);
     }
@@ -349,8 +350,9 @@ export default function TodayPage() {
     if (!deliveryFile) return;
     const { parsed } = deliveryFile;
     const store = getStore();
+    const saved = await store.listAllDailySales();
     for (const d of parsed.days) {
-      const keep = daily.sales.filter((s) => s.date === d.date && s.channel !== parsed.channel);
+      const keep = saved.filter((s) => s.date === d.date && s.channel !== parsed.channel);
       const mine: DailySale[] = d.orders > 0 ? [{ date: d.date, channel: parsed.channel, amount: d.orders }] : [];
       await store.saveDailySales(d.date, [...keep, ...mine]);
     }
@@ -365,6 +367,9 @@ export default function TodayPage() {
     if (!cardFile) return;
     const { parsed } = cardFile;
     const store = getStore();
+    // 화면(daily.sales)에는 고른 달 것만 있다. 12월 화면에서 11/27~12/2 를 넣으면 11월 줄이 "없다"고 보여
+    // 배달앱·제로페이·이체가 통째로 지워졌다 (2026-12-03, 842,000원). 저장소에서 전부 읽는다.
+    const saved = await store.listAllDailySales();
     const used = new Set<string>();
     // 카드승인현황에 없는 결제수단(간편결제·제로페이)은 포스 일별종합 값으로 그 날짜만 바꾼다.
     // 일별종합이 그날을 다뤘는데 금액이 없으면 0이라는 뜻이라 줄을 지운다 — 포스가 기준이다.
@@ -373,7 +378,7 @@ export default function TodayPage() {
     const posOnly = (id: string, pd: { byChannel: Record<string, number> }) =>
       id === "card_easy" || (id === "card_zeropay" && (pd.byChannel.card_zeropay ?? 0) > 0);
     for (const d of parsed.days) {
-      let merged = mergeApprovalDay(daily.sales, d, parsed.kind);
+      let merged = mergeApprovalDay(saved, d, parsed.kind);
       // 토스페이카드는 어느 카드사인지 일별종합에 없다. 카드사를 못 찾은 날엔 그 금액을 잠시 간편결제에
       // 얹어 둔다 — 그날을 통째로 건너뛰면 토스페이머니·계좌까지 빠진다 (2026-11-27 312,000원이 빠졌다).
       // 여신협회 매입이 올라와 다시 누르면 간편결제는 포스 값으로 바뀌고 토스페이카드는 카드사 몫으로 간다.
