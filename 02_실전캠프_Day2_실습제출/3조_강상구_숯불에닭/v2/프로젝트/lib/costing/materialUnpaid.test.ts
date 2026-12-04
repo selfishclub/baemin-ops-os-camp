@@ -31,6 +31,26 @@ describe("외상 재료비를 거래처별로 센다", () => {
     const txs = [tx("1", "2026-11-15", "NH콕송금 주식회사 으뜸식품", 500_000)];
     expect(materialUnpaidByVendor(purchases, txs).rows[0]).toMatchObject({ key: "으뜸식품", billed: 800_000, paid: 500_000, unpaid: 300_000 });
   });
+  it("같은 거래처를 두 이름으로 적어도 한 거래처로 센다 (2026-09 그루온·본사(그루온), 주류·(유)청주주류)", () => {
+    const purchases = [
+      pu("a", "2026-09-05", "(주)그루온", 1_000_000),
+      pu("b", "2026-09-20", "본사(그루온)", 200_000),
+      pu("c", "2026-09-10", "주류", 2_000_000),
+      pu("d", "2026-09-25", "(유)청주주류", 500_000),
+    ];
+    const txs = [
+      tx("1", "2026-09-06", "NH콕송금 주식회사그루온", 1_200_000),
+      tx("2", "2026-09-30", "주류구매 유한회사 청주주류", 2_400_000),
+    ];
+    const r = materialUnpaidByVendor(purchases, txs);
+    expect(r.total).toBe(100_000); // 주류 2,500,000 − 2,400,000. 그루온은 다 냄
+    expect(r.rows.find((x) => x.key === "그루온")).toMatchObject({ billed: 1_200_000, paid: 1_200_000, unpaid: 0 });
+  });
+  it("메모가 붙은 송금(강상구_코카)도 그 거래처 낸 돈으로 본다", () => {
+    const purchases = [pu("a", "2026-09-08", "코카콜라음료", 210_500)];
+    const txs = [tx("1", "2026-09-10", "NH콕송금 강상구_코카", 210_500)];
+    expect(materialUnpaidByVendor(purchases, txs).total).toBe(0);
+  });
   it("재료가 아닌 줄(소모품·개인)은 외상에 안 넣는다", () => {
     const p = pu("a", "2026-11-30", "다이소", 0, { lines: [{ name: "수세미", unitPrice: 6_000, qty: 1, amount: 6_000, category: "소모품비", itemId: null, itemQty: 0 }] });
     expect(materialUnpaidByVendor([p], []).total).toBe(0);

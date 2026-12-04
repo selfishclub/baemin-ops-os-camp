@@ -25,8 +25,18 @@ export interface VendorUnpaid {
   unpaid: number; // max(0, billed − paid)
 }
 
-/** 통장 받는 사람 → 거래처 맞추기용 이름 (NH콕송금·NH체크·KCP- 같은 앞말을 뗀다) */
-const payeeKey = (t: Transaction) => vendorKey((isCardTx(t) ? cardPayee(t.payee) : t.payee.replace(/^NH\S*\s*/, "")).replace(/^KCP-?/i, ""));
+/** 통장 받는 사람 → 거래처 맞추기용 이름 (NH콕송금·NH체크·KCP- 같은 앞말, "강상구_코카"의 "강상구_" 같은 보낸 사람 메모를 뗀다) */
+const payeeKey = (t: Transaction) =>
+  vendorKey((isCardTx(t) ? cardPayee(t.payee) : t.payee.replace(/^NH\S*\s*/, "")).replace(/^KCP-?/i, "").replace(/^[^_\s]+_(?=\S)/, ""));
+
+/** 같은 거래처를 다른 이름으로 적은 것 묶기: 한 이름이 다른 이름 안에 통째로 들어 있으면(그루온 ⊂ 본사그루온) 짧은 쪽으로 모은다.
+ *  (2026-09: 영수증 "(주)그루온"·"주류"와 "본사(그루온)"·"(유)청주주류"가 갈려, 송금은 한쪽에만 붙고 다른 쪽이 통째 외상으로 남았다 — 9월 외상 455만 원) */
+function canonicalKeys(keys: string[]): Map<string, string> {
+  const shortFirst = [...keys].sort((a, b) => a.length - b.length);
+  const out = new Map<string, string>();
+  for (const k of shortFirst) out.set(k, shortFirst.find((s) => s.length >= 2 && s !== k && k.includes(s) && out.get(s) === s) ?? k);
+  return out;
+}
 
 function findVendor(payee: string, keys: string[]): string | undefined {
   if (payee.length < 2) return undefined;
@@ -40,12 +50,14 @@ export function materialUnpaidByVendor(purchases: Purchase[], txs: Transaction[]
   const cardTx = new Set(card.matched.map((m) => m.tx.id));
 
   const rows = new Map<string, VendorUnpaid>();
+  const canon = canonicalKeys([...new Set(purchases.map((p) => vendorKey(p.vendor)).filter(Boolean))]);
   for (const p of purchases) {
     if (cardPaid.has(p.id)) continue;
     const billed = (p.lines ?? []).filter((l) => isMaterialLine(l.category)).reduce((a, l) => a + lineGrossPaid(p, l), 0);
     if (billed <= 0) continue;
-    const key = vendorKey(p.vendor);
-    if (!key) continue;
+    const raw = vendorKey(p.vendor);
+    if (!raw) continue;
+    const key = canon.get(raw) ?? raw;
     const r = rows.get(key) ?? { key, vendor: p.vendor, billed: 0, paid: 0, unpaid: 0 };
     r.billed += billed;
     rows.set(key, r);
