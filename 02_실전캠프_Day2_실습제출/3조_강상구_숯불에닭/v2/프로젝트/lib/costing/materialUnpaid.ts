@@ -44,13 +44,22 @@ function findVendor(payee: string, keys: string[]): string | undefined {
   return keys.find((k) => payee.includes(k) || (payee.length >= 3 && k.includes(payee)) || k.startsWith(payee));
 }
 
-export function materialUnpaidByVendor(purchases: Purchase[], txs: Transaction[]): { total: number; rows: VendorUnpaid[] } {
+/**
+ * settled: 미지급금 카드의 「여기까지 다 냈어요」 (payables_v1.settled, 거래처 key → 날짜).
+ * 그 날까지의 영수증은 낸 것으로 본다 — 현금으로 냈거나, 다른 거래처 송금에 섞여 나갔거나, 공병·에누리로 금액이 조금 다를 때.
+ */
+export function materialUnpaidByVendor(purchases: Purchase[], txs: Transaction[], settled: Record<string, string> = {}): { total: number; rows: VendorUnpaid[] } {
   const card = matchCardReceipts(txs, purchases);
   const cardPaid = new Set(card.matched.flatMap((m) => m.purchases.map((p) => p.id)));
   const cardTx = new Set(card.matched.map((m) => m.tx.id));
 
   const rows = new Map<string, VendorUnpaid>();
-  const canon = canonicalKeys([...new Set(purchases.map((p) => vendorKey(p.vendor)).filter(Boolean))]);
+  const canon = canonicalKeys([...new Set([...purchases.map((p) => vendorKey(p.vendor)), ...Object.keys(settled).map(vendorKey)].filter(Boolean))]);
+  const settledUntil = new Map<string, string>();
+  for (const [k, date] of Object.entries(settled)) {
+    const c = canon.get(vendorKey(k)) ?? vendorKey(k);
+    if (date > (settledUntil.get(c) ?? "")) settledUntil.set(c, date);
+  }
   for (const p of purchases) {
     if (cardPaid.has(p.id)) continue;
     const billed = (p.lines ?? []).filter((l) => isMaterialLine(l.category)).reduce((a, l) => a + lineGrossPaid(p, l), 0);
@@ -58,6 +67,7 @@ export function materialUnpaidByVendor(purchases: Purchase[], txs: Transaction[]
     const raw = vendorKey(p.vendor);
     if (!raw) continue;
     const key = canon.get(raw) ?? raw;
+    if (p.date <= (settledUntil.get(key) ?? "")) continue;
     const r = rows.get(key) ?? { key, vendor: p.vendor, billed: 0, paid: 0, unpaid: 0 };
     r.billed += billed;
     rows.set(key, r);
@@ -70,7 +80,7 @@ export function materialUnpaidByVendor(purchases: Purchase[], txs: Transaction[]
     const amount = t.out - t.in;
     if (amount <= 0) continue;
     const key = findVendor(payeeKey(t), keys);
-    if (key) rows.get(key)!.paid += amount;
+    if (key && t.date > (settledUntil.get(key) ?? "")) rows.get(key)!.paid += amount; // 다 냈다고 한 날까지의 이체는 그 전 영수증에 쓰였다
   }
 
   const list = [...rows.values()].map((r) => ({ ...r, billed: Math.round(r.billed), unpaid: Math.max(0, Math.round(r.billed - r.paid)) }));

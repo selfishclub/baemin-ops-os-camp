@@ -51,6 +51,17 @@ describe("외상 재료비를 거래처별로 센다", () => {
     const txs = [tx("1", "2026-09-10", "NH콕송금 강상구_코카", 210_500)];
     expect(materialUnpaidByVendor(purchases, txs).total).toBe(0);
   });
+  it("미지급금에서 「여기까지 다 냈어요」를 누른 거래처는 그 날까지의 영수증을 외상으로 안 본다 (2026-09 주류·사이갈비)", () => {
+    const purchases = [
+      pu("a", "2026-09-17", "주류", 864_500),
+      pu("b", "2026-09-27", "숯불에닭 다른 지점 (사이갈비)", 89_000),
+      pu("c", "2026-10-03", "(유)청주주류", 100_000),
+    ];
+    const txs = [tx("1", "2026-09-30", "주류구매 유한회사 청주주류", 800_000)];
+    expect(materialUnpaidByVendor(purchases, txs).total).toBe(64_500 + 89_000 + 100_000);
+    const settled = { 청주주류: "2026-09-30", 숯불에닭다른지점사이갈비: "2026-09-30" };
+    expect(materialUnpaidByVendor(purchases, txs, settled).total).toBe(100_000); // 10/3 영수증은 그 뒤라 남는다
+  });
   it("재료가 아닌 줄(소모품·개인)은 외상에 안 넣는다", () => {
     const p = pu("a", "2026-11-30", "다이소", 0, { lines: [{ name: "수세미", unitPrice: 6_000, qty: 1, amount: 6_000, category: "소모품비", itemId: null, itemQty: 0 }] });
     expect(materialUnpaidByVendor([p], []).total).toBe(0);

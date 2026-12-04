@@ -5,6 +5,7 @@ import { useDaily } from "@/components/useDaily";
 import { useLedger } from "@/components/useLedger";
 import { useSettlement } from "@/components/useSettlement";
 import { materialUnpaidByVendor } from "@/lib/costing/materialUnpaid";
+import { PAYABLES_KEY, type PayablesSetting } from "@/lib/payables";
 import { PURCHASES_KEY_PREFIX, type Purchase } from "@/lib/costing/purchases";
 import { monthSummary, todayStr } from "@/lib/daily";
 import { fixedCostGaps, FIXED_COSTS_KEY, type FixedCost } from "@/lib/fixedCosts";
@@ -34,6 +35,7 @@ export function useMonthPnl(month: Month) {
   const [vatSrc, setVatSrc] = useState<{ ps: Purchase[]; hm: HometaxMonth | null }>({ ps: [], hm: null });
   const [fixedCosts, setFixedCosts] = useState<FixedCost[]>([]);
   const [history, setHistory] = useState<HistoryDay[]>([]); // 「지난 매출」 — 장부 쓰기 전 달의 매출
+  const [settled, setSettled] = useState<Record<string, string>>({}); // 미지급금 「여기까지 다 냈어요」
 
   useEffect(() => {
     getStore()
@@ -47,6 +49,10 @@ export function useMonthPnl(month: Month) {
     getStore()
       .getSetting<FixedCost[]>(FIXED_COSTS_KEY)
       .then((v) => setFixedCosts(v ?? []))
+      .catch(() => {});
+    getStore()
+      .getSetting<PayablesSetting>(PAYABLES_KEY)
+      .then((v) => setSettled(v?.settled ?? {}))
       .catch(() => {});
   }, []);
   useEffect(() => {
@@ -73,7 +79,7 @@ export function useMonthPnl(month: Month) {
   // 손익에 넣는 매출 (장부 일별 매출 / 「지난 매출」 / 없으면 통장 입금) — 복식장부도 같은 매출로 분개한다
   const ps = useMemo(() => pnlSales(month, daily.sales, settlement.effectiveSales, history, ledger.txs), [month, daily.sales, settlement.effectiveSales, history, ledger.txs]);
   // 외상 재료비는 거래처별로 센다 — 영수증 없는 결제가 다른 거래처 외상을 깎지 않게 (lib/costing/materialUnpaid.ts, 2026-12-02)
-  const materialPurchases = useMemo(() => ({ unpaid: materialUnpaidByVendor(vatSrc.ps, ledger.txs).total }), [vatSrc.ps, ledger.txs]);
+  const materialPurchases = useMemo(() => ({ unpaid: materialUnpaidByVendor(vatSrc.ps, ledger.txs, settled).total }), [vatSrc.ps, ledger.txs, settled]);
   const pnl = useMemo(() => {
     const p = computePnl(
         ledger.txs,
