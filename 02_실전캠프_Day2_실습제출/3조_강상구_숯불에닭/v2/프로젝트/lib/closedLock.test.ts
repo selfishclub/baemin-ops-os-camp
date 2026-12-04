@@ -52,19 +52,19 @@ const pnl = (profit: number, cost: number): Pnl =>
 
 describe("마감 숫자", () => {
   it("마감할 때 손익을 저장하고, 다시 세어 다르면 어느 줄이 얼마나 바뀌었는지 알려 준다", () => {
-    const c = closeMonth("2026-09", null, new Date("2026-12-05T00:00:00Z"), snapshotOf(pnl(10_418_965, 16_144_980)));
-    expect(c.snapshot?.operatingProfit).toBe(10_418_965);
-    expect(closingDrift(c, pnl(10_418_965, 16_144_980))).toBeNull();
-    expect(closingDrift(c, pnl(6_215_942, 20_348_003))).toEqual({
-      before: 10_418_965,
-      after: 6_215_942,
-      lines: [{ label: "매출원가", before: 16_144_980, after: 20_348_003 }],
+    const c = closeMonth("2026-09", null, new Date("2026-12-05T00:00:00Z"), snapshotOf(pnl(10_000_000, 16_000_000)));
+    expect(c.snapshot?.operatingProfit).toBe(10_000_000);
+    expect(closingDrift(c, pnl(10_000_000, 16_000_000))).toBeNull();
+    expect(closingDrift(c, pnl(6_000_000, 20_000_000))).toEqual({
+      before: 10_000_000,
+      after: 6_000_000,
+      lines: [{ label: "매출원가", before: 16_000_000, after: 20_000_000 }],
     });
   });
   it("다시 마감하면 숫자를 바꾸고 기록을 남긴다", () => {
-    const first = closeMonth("2026-09", null, new Date("2026-10-01T00:00:00Z"), snapshotOf(pnl(6_215_942, 20_348_003)));
-    const again = closeMonth("2026-09", unlockMonth(first), new Date("2026-12-05T00:00:00Z"), snapshotOf(pnl(10_418_965, 16_144_980)));
-    expect(again.snapshot?.operatingProfit).toBe(10_418_965);
-    expect(again.edits.at(-1)?.what).toBe("다시 마감 — 영업이익 6,215,942 → 10,418,965");
+    const first = closeMonth("2026-09", null, new Date("2026-10-01T00:00:00Z"), snapshotOf(pnl(6_000_000, 20_000_000)));
+    const again = closeMonth("2026-09", unlockMonth(first), new Date("2026-12-05T00:00:00Z"), snapshotOf(pnl(10_000_000, 16_000_000)));
+    expect(again.snapshot?.operatingProfit).toBe(10_000_000);
+    expect(again.edits.at(-1)?.what).toBe("다시 마감 — 영업이익 6,000,000 → 10,000,000");
   });
 });
