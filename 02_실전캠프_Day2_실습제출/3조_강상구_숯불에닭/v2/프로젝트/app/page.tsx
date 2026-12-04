@@ -17,7 +17,8 @@ import { SummaryCopyCard } from "@/components/SummaryCopyCard";
 import { useMonthPnl } from "@/components/useMonthPnl";
 import { missingSales as findMissingSales, totalMissing, type MissingSale } from "@/lib/salesGap";
 import { num, pctText, signed, won } from "@/lib/format";
-import { closeMonth, isClosed, monthLabel, prevMonth } from "@/lib/month";
+import { closeMonth, isClosed, monthLabel, prevMonth, unlockMonth } from "@/lib/month";
+import { closingDrift, snapshotOf } from "@/lib/closedLock";
 import { compareLines, type Pnl, type PnlLine } from "@/lib/pnl";
 import { getStore } from "@/lib/storage";
 import { isBasic } from "@/lib/edition";
@@ -37,6 +38,7 @@ export default function PnlPage() {
   const { ledger, daily, settlement, summary, pnl, purchaseCount, today } = cur;
   const [open, setOpen] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
+  const [unlocking, setUnlocking] = useState(false);
   // 빈 화면에 "둘러보기"를 띄울지 — 장부가 통째로 비었을 때만 (lib/sampleData.ts)
   const [canTour, setCanTour] = useState(false);
   const [touring, setTouring] = useState(false);
@@ -62,6 +64,7 @@ export default function PnlPage() {
   const hasPrev = !prev.empty;
   const diff = compareLines(pnl, hasPrev ? prev.pnl : null);
   const closed = isClosed(ledger.closing);
+  const drift = closingDrift(ledger.closing, pnl);
   const empty = cur.empty;
   const estimateTotal = pnl.estimates.reduce((a, e) => a + e.amount, 0); // 확정 아닌 몫 (어림·청구서 금액)
   const missingSales = pnl.revenueBasis === "실매출" ? summary.missingDays.length : 0; // 빈 날은 0원이 아니라 "미입력"
@@ -96,7 +99,22 @@ export default function PnlPage() {
 
   async function close() {
     setAsking(false);
-    await getStore().saveClosing(closeMonth(month, ledger.closing));
+    await getStore().saveClosing(closeMonth(month, ledger.closing, new Date(), snapshotOf(pnl)));
+    await ledger.reload();
+  }
+
+  // 마감 풀기: 마감한 달은 잠겨서 영수증·통장 줄·근무를 못 고친다 (lib/closedLock.ts). 고친 뒤 다시 마감하면 숫자가 바뀐 기록이 남는다
+  async function unlock() {
+    setUnlocking(false);
+    if (!ledger.closing) return;
+    await getStore().saveClosing(unlockMonth(ledger.closing));
+    await ledger.reload();
+  }
+
+  // 마감 전에 만든 장부라 마감 숫자가 없을 때: 마감 날짜는 그대로 두고 지금 숫자를 마감 숫자로 적는다
+  async function saveSnapshot() {
+    if (!ledger.closing) return;
+    await getStore().saveClosing({ ...ledger.closing, snapshot: snapshotOf(pnl) });
     await ledger.reload();
   }
 
@@ -299,7 +317,37 @@ export default function PnlPage() {
         {closed ? (
           <>
             <p className="text-sm font-bold text-emerald-700">✅ 마감됨 · {ledger.closing!.closedAt!.slice(0, 10)}</p>
-            <p className="text-xs text-stone-500">마감 뒤에 고치면 아래에 기록이 남아요. 이후 수정 {ledger.closing!.edits.length}건</p>
+            <p className="text-xs text-stone-500">
+              🔒 마감한 달은 잠겨 있어요 — 이 달 영수증·통장 줄·매출·근무를 바꾸면 저장되지 않아요. 고칠 게 있으면 「마감 풀기」를 먼저 누르세요.
+            </p>
+            {ledger.closing!.snapshot ? (
+              <p className="num text-xs text-stone-600">
+                마감 숫자: 영업이익 {won(ledger.closing!.snapshot.operatingProfit)} ({new Date(ledger.closing!.snapshot.at).toLocaleDateString("ko-KR")} 저장)
+              </p>
+            ) : (
+              <button className="btn-ghost w-full text-xs" onClick={saveSnapshot}>
+                지금 숫자({won(pnl.operatingProfit)})를 마감 숫자로 저장
+              </button>
+            )}
+            {drift && (
+              <div role="alert" className="rounded-lg bg-red-50 p-3 text-xs text-red-800 ring-1 ring-red-300">
+                <p className="font-bold">
+                  ⚠️ 마감 때와 숫자가 달라요 — 영업이익 {won(drift.before)} → {won(drift.after)} ({signed(drift.after - drift.before)})
+                </p>
+                <ul className="num mt-1 space-y-0.5">
+                  {drift.lines.map((l) => (
+                    <li key={l.label}>
+                      · {l.label} {num(l.before)} → {num(l.after)}
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-1">자료는 잠겨 있으니 계산 방식이나 시급·고정비 같은 설정이 바뀐 거예요. 맞는 변경이면 「마감 풀기」 뒤 다시 마감하세요.</p>
+              </div>
+            )}
+            <button className="btn-ghost w-full text-xs" onClick={() => setUnlocking(true)}>
+              마감 풀기
+            </button>
+            {ledger.closing!.edits.length > 0 && <p className="text-xs text-stone-500">기록 {ledger.closing!.edits.length}건</p>}
             {ledger.closing!.edits.length > 0 && (
               <ul className="space-y-1 text-xs text-stone-600">
                 {ledger.closing!.edits.map((e) => (
@@ -331,6 +379,11 @@ export default function PnlPage() {
 
       <TaxExportCard month={month} txs={ledger.txs} needsReview={pnl.needsReview} closed={closed} />
 
+      {unlocking && (
+        <ConfirmDialog title={`${monthLabel(month)} 마감을 풀까요?`} confirmLabel="마감 풀기" danger onConfirm={unlock} onCancel={() => setUnlocking(false)}>
+          <p>풀면 이 달 영수증·통장 줄·근무를 다시 고칠 수 있어요. 다 고친 뒤 꼭 다시 마감해 주세요. 마감 숫자({ledger.closing?.snapshot ? won(ledger.closing.snapshot.operatingProfit) : "없음"})와 바뀐 만큼 기록이 남아요.</p>
+        </ConfirmDialog>
+      )}
       {asking && (
         <ConfirmDialog title="확인이 필요한 줄이 남아 있어요" confirmLabel="그래도 마감" onConfirm={close} onCancel={() => setAsking(false)}>
           <p>

@@ -1,4 +1,4 @@
-import type { Month, MonthClosing, UploadRecord } from "./types";
+import type { ClosingSnapshot, Month, MonthClosing, UploadRecord } from "./types";
 
 // 같은 기간의 은행 파일을 두 번 올리는 것을 막는다: 날짜 범위가 겹치면 중복.
 export function findOverlap(uploads: UploadRecord[], from: string, to: string): UploadRecord | null {
@@ -9,8 +9,19 @@ export function isClosed(c: MonthClosing | null | undefined): boolean {
   return !!c?.closedAt;
 }
 
-export function closeMonth(month: Month, prev: MonthClosing | null, now = new Date()): MonthClosing {
-  return { month, closedAt: now.toISOString(), edits: prev?.edits ?? [] };
+// 마감: 그때 손익 숫자(snapshot)를 같이 저장한다. 풀었다가 다시 마감하면 숫자가 어떻게 바뀌었는지 기록을 남긴다.
+export function closeMonth(month: Month, prev: MonthClosing | null, now = new Date(), snapshot?: ClosingSnapshot): MonthClosing {
+  const edits = [...(prev?.edits ?? [])];
+  if (prev?.snapshot && snapshot) {
+    const f = (n: number) => n.toLocaleString("ko-KR");
+    edits.push({ at: now.toISOString(), what: `다시 마감 — 영업이익 ${f(prev.snapshot.operatingProfit)} → ${f(snapshot.operatingProfit)}` });
+  }
+  return { month, closedAt: now.toISOString(), edits, snapshot: snapshot ?? prev?.snapshot };
+}
+
+// 마감 풀기: 마감한 달은 잠겨서 못 고친다 (lib/closedLock.ts). 고치려면 사장님이 먼저 푼다. 마감 숫자는 남겨 둔다.
+export function unlockMonth(c: MonthClosing, now = new Date()): MonthClosing {
+  return { ...c, closedAt: null, edits: [...c.edits, { at: now.toISOString(), what: "마감 풀기" }] };
 }
 
 // 마감한 달을 고치면 무엇을 고쳤는지 남긴다. 마감 전이면 기록하지 않는다.

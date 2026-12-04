@@ -43,10 +43,20 @@ export class StorageReadOnlyError extends Error {
   }
 }
 
-export type StorageError = StorageDamagedError | StorageFullError | StorageWriteError | StorageReadOnlyError;
+// 마감한 달 자료를 바꾸려 했다 (lib/closedLock.ts). 원래 값은 그대로다.
+export class ClosedMonthError extends Error {
+  readonly kind = "closed" as const;
+  constructor(public readonly changes: { month: string; parts: string[] }[]) {
+    const what = changes.map((c) => `${Number(c.month.slice(5))}월(${c.parts.join("·")})`).join(", ");
+    super(`${what}은 마감한 달이라 고칠 수 없어요. 입력한 내용은 저장되지 않았어요. 고쳐야 하면 손익 탭에서 그 달 「마감 풀기」를 먼저 눌러 주세요.`);
+    this.name = "ClosedMonthError";
+  }
+}
+
+export type StorageError = StorageDamagedError | StorageFullError | StorageWriteError | StorageReadOnlyError | ClosedMonthError;
 
 export function isStorageError(e: unknown): e is StorageError {
-  return e instanceof StorageDamagedError || e instanceof StorageFullError || e instanceof StorageWriteError || e instanceof StorageReadOnlyError;
+  return e instanceof StorageDamagedError || e instanceof StorageFullError || e instanceof StorageWriteError || e instanceof StorageReadOnlyError || e instanceof ClosedMonthError;
 }
 
 // 브라우저마다 "공간 부족" 예외 이름이 다르다 (QuotaExceededError · NS_ERROR_DOM_QUOTA_REACHED · code 22/1014)

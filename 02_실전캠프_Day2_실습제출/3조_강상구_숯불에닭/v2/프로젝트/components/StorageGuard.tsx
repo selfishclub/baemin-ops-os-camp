@@ -39,9 +39,11 @@ export function StorageFailureToast({ failure, onDismiss }: { failure: StorageFa
       <div className="rounded-xl bg-red-600 px-4 py-3 text-sm text-white shadow-lg ring-2 ring-red-800">
         <div className="flex items-start justify-between gap-3">
           <div className="space-y-1">
-            <p className="font-bold">⚠️ 저장되지 않았어요 ({time(failure.at)})</p>
+            <p className="font-bold">{failure.kind === "closed" ? "🔒 마감한 달이라 저장하지 않았어요" : "⚠️ 저장되지 않았어요"} ({time(failure.at)})</p>
             <p>{failure.message}</p>
-            <p className="text-xs text-red-100">화면에 보이는 값은 아직 저장 전이에요. 원인을 해결한 뒤 다시 저장해 주세요.</p>
+            <p className="text-xs text-red-100">
+              {failure.kind === "closed" ? "새로 고침하면 원래 값으로 돌아와요." : "화면에 보이는 값은 아직 저장 전이에요. 원인을 해결한 뒤 다시 저장해 주세요."}
+            </p>
           </div>
           <button aria-label="알림 닫기" className="shrink-0 rounded-lg bg-red-700 px-2 py-1 text-xs font-semibold hover:bg-red-800" onClick={onDismiss}>
             닫기

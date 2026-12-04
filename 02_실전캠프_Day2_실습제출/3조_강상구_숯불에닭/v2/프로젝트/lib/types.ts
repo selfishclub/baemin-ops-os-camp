@@ -56,10 +56,19 @@ export interface EditLog {
   what: string;
 }
 
+// 마감할 때의 손익 숫자 — 마감한 달을 다시 세었을 때 달라지면 알린다 (lib/closedLock.ts)
+export interface ClosingSnapshot {
+  at: string; // ISO 시각
+  revenue: number;
+  operatingProfit: number;
+  lines: { label: string; amount: number }[];
+}
+
 export interface MonthClosing {
   month: Month;
   closedAt: string | null;
   edits: EditLog[]; // 마감 뒤 고친 기록
+  snapshot?: ClosingSnapshot; // 마감할 때 숫자 (2026-12-05부터)
 }
 
 export interface UploadRecord {

@@ -1,6 +1,7 @@
 import { seedRules } from "../seed";
 import type { ChannelSale, DailySale, DailyWeather, Month, MonthClosing, Rule, Setting, Shift, Staff, Transaction, UploadRecord } from "../types";
-import { looksLikeQuotaError, StorageDamagedError, StorageFullError, StorageReadOnlyError, StorageWriteError } from "./errors";
+import { ClosedMonthError, looksLikeQuotaError, StorageDamagedError, StorageFullError, StorageReadOnlyError, StorageWriteError } from "./errors";
+import { assertClosedUnchanged } from "../closedLock";
 import { applyOp, applyOps, type BatchOp } from "./batch";
 import { notifyLedgerChanged, notifyStorageFailure } from "./events";
 import { openLedgerIdb, type LedgerIdb } from "./idb";
@@ -266,7 +267,7 @@ async function updateLocal(fn: (d: LocalData) => LocalData): Promise<void> {
         return JSON.stringify(fn(r.data));
       });
     } catch (e) {
-      if (e instanceof StorageDamagedError) throw e;
+      if (e instanceof StorageDamagedError || e instanceof ClosedMonthError) throw e;
       throw wrapWriteError(e, text);
     }
     committed(text);
@@ -349,9 +350,14 @@ export class LocalStore implements Store {
 
   // 모든 쓰기는 여기를 지난다. 읽을 수 없거나(손상) 쓰지 못하면(공간 부족 등) 알리고 그대로 던진다.
   // 읽기 → 바꾸기 → 저장 한 번. 그래서 fn 안에서 몇 항목을 바꾸든 전부 되거나 전부 안 된다.
+  // 마감한 달 자료는 바꾸지 못한다 — 바뀌면 통째로 저장하지 않고 ClosedMonthError (lib/closedLock.ts)
   private async update(fn: (d: LocalData) => LocalData) {
     try {
-      await updateLocal(fn);
+      await updateLocal((d) => {
+        const next = fn(d);
+        assertClosedUnchanged(d, next);
+        return next;
+      });
     } catch (e) {
       notifyStorageFailure(e);
       throw e;
