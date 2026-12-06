@@ -32,6 +32,7 @@ import { monthLabel, nextMonth, prevMonth } from "@/lib/month";
 import { checkPurchases } from "@/lib/costing/purchaseChecks";
 import { countPhotosByOwner, deletePhotosOf, getPhotoBlob, listPhotos, photosAvailable, type PhotoMeta } from "@/lib/photos";
 import PhotoStrip from "@/components/PhotoStrip";
+import { missingPhotos } from "@/lib/costing/missingPhotos";
 import { getStore, type BatchOp } from "@/lib/storage";
 
 // 매입 영수증 — 마트·거래처 영수증을 품목별로 적고, 품목에 연결하면 기준단가가 최근 매입가로 바뀐다.
@@ -133,6 +134,14 @@ export default function PurchaseSection({ month, items, onItemsChange }: { month
       tone: "ok",
       text: `${clean.date.slice(5).replace("-", "/")} ${clean.vendor} ${won(purchaseTotal(clean))} 저장했어요.${applied.updated.length ? ` 기준단가 갱신: ${applied.updated.map((u) => `${u.name} ${num(u.from)}→${num(u.to)}`).join(", ")}` : ""}${filled ? ` 통장의 ${cardPayee(filled.payee)} ${won(filled.out)}도 “${filled.major} › ${filled.minor}”로 분류했어요.` : ""}`,
     });
+  }
+
+  // 쿠팡 온라인 주문처럼 종이 영수증이 없는 건 사진 없이 둔다 — 「사진 없는 영수증」 목록에서 빠진다
+  async function waivePhoto(p: Purchase) {
+    const next = purchases.map((x) => (x.id === p.id ? { ...x, noPhoto: true } : x));
+    await getStore().saveSetting(key, next);
+    await load();
+    setNote({ tone: "info", text: `${p.date.slice(5).replace("-", "/")} ${p.vendor}는 사진 없이 둘게요. 고치기 창에서 다시 바꿀 수 있어요.` });
   }
 
   async function remove(p: Purchase) {
@@ -271,6 +280,7 @@ export default function PurchaseSection({ month, items, onItemsChange }: { month
 
   if (!loaded) return null;
   const summary = summarizePurchases(purchases);
+  const noPhoto = missingPhotos(purchases, photoCounts);
   const itemName = (id: string) => items.find((i) => i.id === id)?.name ?? id;
   const itemUnit = (id: string) => items.find((i) => i.id === id)?.baseUnit ?? "ea";
 
@@ -332,6 +342,37 @@ export default function PurchaseSection({ month, items, onItemsChange }: { month
           </Notice>
         )}
 
+        {/* 숫자만 넣고 사진을 안 붙인 영수증 (2026-12-06 — 12/3 홈마트·으뜸·코카가 사진 없이 들어가 있었다) */}
+        {photosAvailable() && noPhoto.length > 0 && (
+          <Notice tone="warn">
+            <b>📷 사진 없는 영수증 {noPhoto.length}장</b> — 숫자만 들어가 있어요. 사진·명세표 PDF를 붙여 두면 나중에 숫자와 나란히 맞춰 볼 수 있어요.
+            <ul className="mt-1.5 space-y-1">
+              {noPhoto.map((p) => (
+                <li key={p.id} className="flex flex-wrap items-baseline gap-x-3">
+                  <span className="num">
+                    <b>
+                      {p.date.slice(5).replace("-", "/")} {p.vendor}
+                    </b>{" "}
+                    {won(purchaseTotal(p))}
+                  </span>
+                  <button
+                    className="font-semibold underline"
+                    onClick={() => {
+                      setEditing({ ...p, lines: p.lines.map((l) => ({ ...l })) });
+                      setEditingIsNew(false);
+                    }}
+                  >
+                    사진 붙이기
+                  </button>
+                  <button className="text-xs underline decoration-dotted" onClick={() => void waivePhoto(p)}>
+                    종이 영수증 없음 (사진 없이 둠)
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </Notice>
+        )}
+
         {purchases.length > 0 && (
           <div className="num flex flex-wrap items-baseline gap-x-4 gap-y-1 rounded-xl bg-stone-50 px-3 py-2 text-xs">
             <span className="whitespace-nowrap">
@@ -381,6 +422,7 @@ export default function PurchaseSection({ month, items, onItemsChange }: { month
                     <p className="text-base font-bold text-stone-900">
                       {p.date.slice(5).replace("-", "/")} {p.vendor} <span className="num text-xs font-normal text-stone-500">{p.lines.length}줄</span>
                       {photoCounts[p.id] > 0 && <span className="num ml-1 rounded bg-stone-100 px-1.5 py-0.5 text-xs text-stone-600">📷 {photoCounts[p.id]}</span>}
+                      {photosAvailable() && !(photoCounts[p.id] > 0) && !p.noPhoto && <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-normal text-amber-800">📷 없음</span>}
                     </p>
                     <p className="text-sm text-stone-600">
                       {p.lines
@@ -479,6 +521,7 @@ export default function PurchaseSection({ month, items, onItemsChange }: { month
 function PurchaseEditor({ purchase, items, onChange, onSave, onCancel }: { purchase: Purchase; items: Item[]; onChange: (p: Purchase) => void; onSave: () => void; onCancel: () => void }) {
   const p = purchase;
   const [missingName, setMissingName] = useState(false);
+  const [askPhoto, setAskPhoto] = useState(false);
   const setLine = (i: number, patch: Partial<PurchaseLine>) => {
     if ("name" in patch && patch.name?.trim()) setMissingName(false);
     const lines = p.lines.map((l, j) => {
@@ -606,6 +649,15 @@ function PurchaseEditor({ purchase, items, onChange, onSave, onCancel }: { purch
         </div>
 
         <PhotoStrip ownerId={p.id} />
+        <label className="flex items-center gap-2 text-xs text-stone-600">
+          <input type="checkbox" aria-label="종이 영수증 없음" checked={!!p.noPhoto} onChange={(e) => onChange({ ...p, noPhoto: e.target.checked || undefined })} />
+          종이 영수증이 없어요 (온라인 주문 등) — 사진 없이 둬도 「사진 없는 영수증」에 안 떠요
+        </label>
+        {askPhoto && !p.noPhoto && (
+          <Notice tone="warn">
+            <b>📷 사진이 아직 없어요.</b> 위 「+ 사진·PDF 붙이기」로 영수증 사진을 붙인 뒤 저장해 주세요. 사진이 없으면 「사진 없이 저장」을 한 번 더 누르세요 — 목록 위 「사진 없는 영수증」에 남아요.
+          </Notice>
+        )}
 
         {/* 저장이 막히는 까닭은 창 안에서 보여 준다 (창 뒤에 뜨면 안 보인다) */}
         {missingName && <Notice tone="warn">상품명을 한 줄 이상 적어 주세요. 상품명과 금액이 있는 줄만 저장돼요.</Notice>}
@@ -615,12 +667,14 @@ function PurchaseEditor({ purchase, items, onChange, onSave, onCancel }: { purch
           </button>
           <button
             className="btn-primary flex-1"
-            onClick={() => {
+            onClick={async () => {
               if (!p.lines.some((l) => l.name.trim() && l.amount > 0)) return setMissingName(true);
+              // 사진 없이 저장하려 하면 한 번 묻는다 — 텍스트로 붙여넣기는 글자만 받아서 사진이 빠지기 쉽다
+              if (!askPhoto && !p.noPhoto && photosAvailable() && (await listPhotos(p.id)).length === 0) return setAskPhoto(true);
               onSave();
             }}
           >
-            저장
+            {askPhoto ? "사진 없이 저장" : "저장"}
           </button>
         </div>
       </div>

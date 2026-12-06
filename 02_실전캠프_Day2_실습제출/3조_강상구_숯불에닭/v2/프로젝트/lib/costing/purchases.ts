@@ -32,6 +32,7 @@ export interface Purchase {
   vat?: number; // 이 영수증의 부가세. 없으면 모름 (공급가 = 금액 그대로로 본다)
   vatExcluded?: boolean; // 줄 금액이 공급가(거래명세표·세금계산서) — 합계 = 줄 합 − 할인 + 부가세
   deposit?: number; // 병·상자 보증금 순액 (낸 것 − 돌려받은 것). 원가가 아니라 미지급금에만 들어간다
+  noPhoto?: boolean; // 종이 영수증이 없어 사진 없이 둔다 (쿠팡 온라인 주문 등). 아니면 「사진 없는 영수증」에 뜬다 (missingPhotos.ts)
 }
 
 export const round1 = (n: number) => Math.round(n * 10) / 10;
