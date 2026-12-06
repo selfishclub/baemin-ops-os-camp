@@ -165,3 +165,22 @@ describe("일부러 품목에 안 거는 줄 (2026-11-15)", () => {
     expect(checkPurchase(p, [COKE]).map((i) => i.kind)).toContain("item-unlinked");
   });
 });
+
+describe("애호박 1개 1,980원 (2026-12-06 사장님: \"개당 6,000원은 말이 안 되는데?\")", () => {
+  const ZUC = item("it_zucchini", "애호박", "kg");
+  const z = (id: string, date: string, price: number) =>
+    buy(id, date, "홈마트", [line({ name: "인큐애호박 1개", unitPrice: price, qty: 2, amount: price * 2, itemId: ZUC.id, itemQty: 0.66, taxFree: true })]);
+  // 10월·11월 초는 980원 할인가, 11/20·11/28은 1,980원
+  const past = [z("a", "2026-10-06", 980), z("b", "2026-10-19", 850), z("c", "2026-11-08", 980), z("d", "2026-11-20", 1980), z("e", "2026-11-28", 1980)];
+
+  it("최근에 같은 값으로 두 번 샀으면 묻지 않는다 — 값이 오른 것이지 잘못 넣은 게 아니다", () => {
+    expect(checkPurchase(z("x", "2026-12-05", 1980), [ZUC], past).filter((i) => i.kind === "cost-outlier")).toEqual([]);
+  });
+
+  it("물을 땐 kg 품목을 \"개당\"이라 부르지 않고, 영수증에 찍힌 값도 같이 보여 준다", () => {
+    const i = checkPurchase(z("x", "2026-12-05", 9900), [ZUC], past).find((x) => x.kind === "cost-outlier")!;
+    expect(i.message).not.toContain("개당");
+    expect(i.message).toContain("kg당");
+    expect(i.message).toContain("9,900원 × 2");
+  });
+});

@@ -1,4 +1,4 @@
-import { lineSupply, type Purchase, type PurchaseLine } from "./purchases";
+import { lineSupply, unitLabel, type Purchase, type PurchaseLine } from "./purchases";
 import type { Item } from "./types";
 
 // 매입 영수증 넣을 때 자주 나는 실수를 장부가 먼저 잡는다 (2026-11-14 사장님: 입력은 GPT가 하기도 한다).
@@ -47,6 +47,21 @@ export function usualUnitCost(itemId: string, purchases: Purchase[], exceptId?: 
 }
 
 const OUTLIER = 2; // 평소의 2배 위 또는 절반 아래면 묻는다
+const near = (u: number, ref: number) => u <= ref * OUTLIER && u >= ref / OUTLIER;
+
+/** 이 날짜 전에 가장 최근 산 n번의 단가 (최근 것부터) */
+function recentUnitCosts(itemId: string, purchases: Purchase[], before: string, n: number): number[] {
+  const v: { date: string; u: number }[] = [];
+  for (const p of purchases) {
+    if (p.date > before) continue;
+    for (const l of p.lines) if (l.itemId === itemId) {
+      const u = perUnit(l);
+      if (u !== null) v.push({ date: p.date, u });
+    }
+  }
+  return v.sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, n).map((x) => x.u);
+}
+const RECENT = 2; // 최근 두 번을 같은 값에 샀으면 값이 오른 것이다
 
 /** 일부러 품목에 안 거는 줄 — 개인지출·직원간식과 소모품은 레시피 재료가 아니다 */
 const skipLinking = (l: PurchaseLine) => /개인|직원\s*간식/.test(l.name) || l.category === "기타" || l.category === "소모품비";
@@ -91,14 +106,23 @@ export function checkPurchase(p: Purchase, items: Item[], others: Purchase[] = [
     // ⑤ 단가가 평소와 크게 다르다
     const u = perUnit(l);
     const usual = usualUnitCost(l.itemId, others);
-    if (u !== null && usual !== null && usual > 0 && (u > usual * OUTLIER || u < usual / OUTLIER))
+    // 가운뎃값은 지난 할인가(애호박 980원)에 끌려갈 수 있다. 최근 두 번을 같은 값대에 샀으면
+    // 값이 오른 것이지 잘못 넣은 게 아니다 (2026-12-06 애호박 1개 1,980원을 "개당 6,000원"이라 헛경고).
+    const recent = recentUnitCosts(l.itemId, others, p.date, RECENT);
+    const confirmed = u !== null && recent.length === RECENT && recent.every((r) => near(u, r));
+    if (u !== null && usual !== null && usual > 0 && !near(u, usual) && !confirmed) {
+      const unit = unitLabel(items.find((i) => i.id === l.itemId)?.baseUnit ?? "ea");
+      const won = (n: number) => Math.round(n).toLocaleString("ko-KR");
+      // 영수증에 찍힌 값을 같이 보여 줘야 "1개 1,980원"과 "kg당 6,000원"이 같은 말인 줄 안다
+      const shown = l.unitPrice > 0 && l.qty > 0 ? `영수증 ${won(l.unitPrice)}원 × ${l.qty} = ${won(l.amount)}원, ${l.itemQty}${unit}로 넣어 ` : "";
       out.push({
         ...at,
         kind: "cost-outlier",
         lineName: l.name,
-        message: `“${name(l.itemId)}” 개당 ${Math.round(u).toLocaleString("ko-KR")}원인데 평소는 ${Math.round(usual).toLocaleString("ko-KR")}원이에요. 수량이나 용량을 다시 봐 주세요.`,
+        message: `“${name(l.itemId)}” ${shown}${unit}당 ${won(u)}원인데 평소는 ${won(usual)}원이에요. 수량이나 용량을 다시 봐 주세요.`,
         suggest: Math.round(usual),
       });
+    }
   }
   return out;
 }
