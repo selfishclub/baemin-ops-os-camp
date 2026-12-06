@@ -59,9 +59,10 @@ const fullyOutside = (a: SettlementAdjustment | undefined, amount: number) => !!
 // (2026-10-19 전에는 그 채널의 환급을 달 구분 없이 다 빼서, 9월·10월 쿠팡이츠 수수료에서 두 환급이 두 번씩 빠졌다)
 function refundsOf(month: Month, settlements: Settlement[], adj: Map<string, SettlementAdjustment>, deposits: Map<string, number>): number {
   // 다른 채널 매출 몫("other")은 환급이 아니라 그냥 남의 돈이므로 수수료에서 빼지 않는다
-  const refundOnly = (payout: string) => adjustmentKind(adj.get(payout)) === "refund";
+  // 묶음에 스스로 적힌 종류(extraKind)를 먼저 본다 — 장부가 알아서 찾은 배민 후불카드 몫은 adj에 없다
+  const refundOnly = (s: Settlement) => (s.extraKind ?? adjustmentKind(adj.get(s.payout))) === "refund";
   // 묶음에 섞인 환급도 그 달 몫만 (달 경계 묶음·다른 달 묶음의 환급을 이 달에서 빼면 수수료가 음수로 보인다)
-  const mixed = settlements.reduce((a, s) => a + (refundOnly(s.payout) ? Math.round((s.extra ?? 0) * monthShare(s)) : 0), 0);
+  const mixed = settlements.reduce((a, s) => a + (refundOnly(s) ? Math.round((s.extra ?? 0) * monthShare(s)) : 0), 0);
   const alone = [...adj.values()]
     .filter((a) => a.date.startsWith(month) && adjustmentKind(a) === "refund" && fullyOutside(a, deposits.get(a.date) ?? 0))
     .reduce((a, x) => a + x.amount, 0);
@@ -238,6 +239,8 @@ export function settleChannel(
       };
     });
 
+  if (channelKind(channel) === "card") absorbMeetPayCard(settlements, dailySales, adj, floor);
+
   // 하루 이틀 늦게 들어온 입금: "미입금" 묶음 바로 뒤(3영업일 안)의 묶음이 "입금이 매출보다 많은 차이"면, 두 묶음이 한 번에 들어온 것으로 보고 합친다
   for (let i = 0; i < settlements.length; i++) {
     const a = settlements[i];
@@ -360,6 +363,36 @@ function isCashReceiptShare(channel: ChannelId, d: { date: string; amount: numbe
   if (channel !== "hall_transfer") return false;
   const receipt = dailySales.filter((s) => s.channel === "hall_cash_receipt" && s.date === d.date).reduce((a, s) => a + s.amount, 0);
   return receipt > 0 && d.amount <= receipt;
+}
+
+// 배민 만나서 카드결제(「배민 후불카드」)는 손님 카드로 받아 그 카드사 입금에 섞여 들어온다. 포스 카드 매출엔 없다.
+// 입금이 매출보다 많은 카드 묶음이, 같은 매출일의 후불카드를 더하면 "일치"가 되면 그 몫을 다른 채널 몫으로 뺀다.
+// 수수료는 두 몫이 같은 비율로 낸 것으로 나눈다.
+// (2026-12-07: 12/1 후불카드 24,800원을 장부에 넣어 뒀는데 정산 탭이 12/3 NH 입금 +24,164를 「다른 채널 몫?」으로만 띄웠다.
+//  그걸 보고 사장님께 같은 걸 또 물었다. 11/4 BC카드 32,400원은 손으로 표시해야 했다)
+// 손으로 표시해 둔 몫(adj)이 있는 입금은 건드리지 않는다.
+const MEET_CARD = "baemin_card";
+function absorbMeetPayCard(settlements: Settlement[], dailySales: DailySale[], adj: Map<string, SettlementAdjustment>, floor: number) {
+  for (let i = 0; i < settlements.length; i++) {
+    const s = settlements[i];
+    if (s.status !== "차이" || s.deposit <= s.sales || adj.has(s.payout)) continue;
+    const meet = dailySales.filter((d) => d.channel === MEET_CARD && d.date >= s.from && d.date <= s.to && d.amount > 0);
+    const total = meet.reduce((a, d) => a + d.amount, 0);
+    if (total <= 0 || judge(s.sales + total, s.deposit, floor) !== "일치") continue;
+    const extra = Math.round((total * s.deposit) / (s.sales + total));
+    const deposit = s.deposit - extra;
+    const days = meet.map((d) => d.date.slice(5)).join("·");
+    settlements[i] = {
+      ...s,
+      deposit,
+      fee: s.sales - deposit,
+      feeRate: round1(((s.sales - deposit) / s.sales) * 100),
+      status: judge(s.sales, deposit, floor),
+      extra,
+      extraKind: "other",
+      note: `배민 후불카드 ${days}분 ${total.toLocaleString("ko-KR")}원이 같이 들어왔어요 (문 앞에서 카드로 받은 만나서결제)`,
+    };
+  }
 }
 
 // 같은 날 들어온 입금이 여러 건이면 한 묶음이 다 가져가지 않는다.

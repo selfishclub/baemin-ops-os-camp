@@ -458,3 +458,46 @@ describe("계좌이체로 받고 현금영수증을 끊은 매출 (2026-11-02 �
     expect(r.unmatchedDeposits).toEqual([{ date: "2026-11-02", amount: 100_000 }]);
   });
 });
+
+describe("배민 후불카드는 장부에 넣어 두면 알아서 짝을 찾는다 (2026-12-07 NH카드 12/3 입금)", () => {
+  // 12/1 NH 매출 60,000 + 같은 날 배민 만나서 카드결제(배민 후불카드) 24,800 이 12/3 에 84,164 로 함께 들어왔다.
+  // 사장님은 12/1에 "카드"라고 답했고 후불카드 칸에도 넣었는데, 정산 탭은 「다른 채널 몫?」으로만 띄웠다.
+  const nh: SettlementRule = { channel: "card_nh", mode: "days", days: 2, weekday: 0 };
+  const daily: DailySale[] = [
+    { date: "2026-12-01", channel: "card_nh", amount: 60_000 },
+    { date: "2026-12-01", channel: "baemin_card", amount: 24_800 },
+  ];
+  const txs = [tx("2026-12-03", "card_nh", 84_164)];
+
+  it("그날 후불카드를 더하면 맞으면 그 몫을 다른 채널 몫으로 빼고 일치로 본다", () => {
+    const r = settleChannel("card_nh", "2026-12", nh, daily, txs, "2026-12-06");
+    const s = r.settlements[0];
+    expect(s.status).toBe("일치");
+    expect(s.extraKind).toBe("other");
+    expect(s.extra).toBe(24_614); // 24,800 × 84,164 / 84,800 — 수수료도 같은 비율로 나눠 진다
+    expect(s.note).toContain("배민 후불카드");
+    expect(r.feeRate).toBe(0.8);
+    expect(r.unmatchedDeposits).toEqual([]);
+  });
+
+  it("후불카드를 더해도 안 맞으면 그대로 차이로 둔다", () => {
+    const r = settleChannel("card_nh", "2026-12", nh, daily, [tx("2026-12-03", "card_nh", 150_000)], "2026-12-06");
+    expect(r.settlements[0].status).toBe("차이");
+    expect(r.settlements[0].extra).toBeUndefined();
+  });
+
+  it("손으로 표시해 둔 몫이 있으면 그걸 따른다", () => {
+    const adj = [{ channel: "card_nh" as const, date: "2026-12-03", amount: 20_000, note: "손으로", kind: "refund" as const }];
+    const r = settleChannel("card_nh", "2026-12", nh, daily, txs, "2026-12-06", [], adj);
+    expect(r.settlements[0].extra).toBe(20_000);
+    expect(r.settlements[0].extraKind).toBe("refund");
+  });
+
+  it("11/4 BC카드도 표시 없이 맞는다", () => {
+    const bc: SettlementRule = { channel: "card_bc", mode: "days", days: 2, weekday: 0 };
+    const d: DailySale[] = [{ date: "2026-11-02", channel: "card_bc", amount: 83_000 }, { date: "2026-11-02", channel: "baemin_card", amount: 32_400 }];
+    const r = settleChannel("card_bc", "2026-11", bc, d, [tx("2026-11-04", "card_bc", 114_535)], "2026-11-05");
+    expect(r.settlements[0].status).toBe("일치");
+    expect(r.settlements[0].extraKind).toBe("other");
+  });
+});
