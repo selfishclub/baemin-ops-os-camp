@@ -43,7 +43,7 @@ export function summarizeYear(rows: MonthPnlRow[], topN = 8): YearSummary {
       margin: pnl.operatingMargin,
       costRate: pct(line("매출원가"), pnl.revenue),
       laborRate: pct(line("노무관리비"), pnl.revenue),
-      estimated: pnl.estimates.reduce((a, e) => a + e.amount, 0),
+      estimated: pnl.estimates.filter((e) => !e.confirmed).reduce((a, e) => a + e.amount, 0), // 명세서·청구서 금액(확정, 아직 안 냄)은 빼고 정말 어림인 몫만
       closed,
     };
   });

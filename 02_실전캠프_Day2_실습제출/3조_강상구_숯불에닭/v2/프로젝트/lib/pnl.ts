@@ -20,6 +20,9 @@ export interface PnlEstimate {
   what: string; // "아직 안 나간 인건비", "아직 안 낸 재료비 (외상)", 고정비 이름
   minor?: string; // 고정비의 소분류 (복식장부 계정)
   amount: number;
+  // 금액이 정해졌나 — 영수증·명세표·청구서가 있어 금액은 확정이고 아직 통장에서 안 나간 것(true),
+  // 근무 시간으로 센 급여나 지난달 금액을 이어 쓴 고정비처럼 정해지지 않은 것(false = 어림)
+  confirmed: boolean;
 }
 
 export interface Pnl {
@@ -251,9 +254,9 @@ export function computePnl(all: Transaction[], sales: ChannelSale[], estimate?: 
     fixedUnpaid: totalFixedGap(fixedGaps),
     laborUnpaid: laborGap,
     estimates: [
-      ...(laborGap > 0 ? [{ kind: "labor" as const, major: "노무관리비" as Major, what: "아직 안 나간 인건비", amount: laborGap }] : []),
-      ...(materialUnpaid > 0 ? [{ kind: "material" as const, major: "매출원가" as Major, what: "아직 안 낸 재료비 (외상)", amount: Math.round(materialUnpaid * ratio) }] : []),
-      ...fixedGaps.filter((g) => g.gap > 0).map((g) => ({ kind: "fixed" as const, major: g.cost.major, what: g.cost.name || g.cost.minor, minor: g.cost.minor, amount: vat && hasInputVat(g.cost.major, g.cost.minor) ? Math.round(supplyOf(g.gap)) : g.gap })),
+      ...(laborGap > 0 ? [{ kind: "labor" as const, major: "노무관리비" as Major, what: "아직 안 나간 인건비", amount: laborGap, confirmed: false }] : []),
+      ...(materialUnpaid > 0 ? [{ kind: "material" as const, major: "매출원가" as Major, what: "아직 안 낸 재료비 (외상)", amount: Math.round(materialUnpaid * ratio), confirmed: true }] : []),
+      ...fixedGaps.filter((g) => g.gap > 0).map((g) => ({ kind: "fixed" as const, major: g.cost.major, what: g.cost.name || g.cost.minor, minor: g.cost.minor, amount: vat && hasInputVat(g.cost.major, g.cost.minor) ? Math.round(supplyOf(g.gap)) : g.gap, confirmed: g.confirmed })),
     ],
     deliveryFee,
     unclassified: all.filter((t) => !t.major).length,

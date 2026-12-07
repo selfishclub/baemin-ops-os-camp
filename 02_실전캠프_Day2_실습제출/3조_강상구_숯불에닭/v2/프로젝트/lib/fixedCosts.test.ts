@@ -96,3 +96,20 @@ describe("같은 거래처로 성격이 다른 돈이 나갈 때", () => {
     expect(fixedCostGaps(costs, [bill], "2026-10").map((g) => g.gap)).toEqual([0, 0]);
   });
 });
+
+describe("청구서 금액이면 확정, 지난달 금액을 이어 쓰면 어림 (2026-12-07)", () => {
+  const royalty: FixedCost = { ...cost("가짜본사 로열티", "가짜본사", 400_000), amounts: { "2026-10": 518_100, "2026-11": 495_000 } };
+  const tax: FixedCost = { ...cost("가짜 원천세", "가짜세무서", 78_320), amounts: { "2026-10": 78_320 } };
+
+  it("그 달 견적서 금액을 적었으면 확정", () => {
+    expect(fixedCostGaps([royalty], [], "2026-11")[0]).toMatchObject({ gap: 495_000, confirmed: true });
+  });
+
+  it("그 달 금액이 없어 지난달 금액을 쓰면 어림", () => {
+    expect(fixedCostGaps([tax], [], "2026-11")[0]).toMatchObject({ gap: 78_320, confirmed: false });
+  });
+
+  it("달마다 금액이 없는 정액(석쇠 대여)은 확정", () => {
+    expect(fixedCostGaps([cost("가짜불판", "가짜불판", 350_000)], [], "2026-11")[0].confirmed).toBe(true);
+  });
+});

@@ -66,7 +66,11 @@ export default function PnlPage() {
   const closed = isClosed(ledger.closing);
   const drift = closingDrift(ledger.closing, pnl);
   const empty = cur.empty;
-  const estimateTotal = pnl.estimates.reduce((a, e) => a + e.amount, 0); // 확정 아닌 몫 (어림·청구서 금액)
+  const estimateTotal = pnl.estimates.reduce((a, e) => a + e.amount, 0); // 통장에서 아직 안 나간 몫 전체
+  // 그중 금액이 정해진 몫(영수증·명세표·청구서)과 정해지지 않은 몫(근무로 센 급여, 지난달 금액을 이어 쓴 고정비)을 나눈다
+  // (2026-12-07 사장님: "명세표를 줬으면 그 금액이 확정이지 왜 어림이라 표현하지?")
+  const guessTotal = pnl.estimates.filter((e) => !e.confirmed).reduce((a, e) => a + e.amount, 0);
+  const unpaidTotal = estimateTotal - guessTotal;
   const missingSales = pnl.revenueBasis === "실매출" ? summary.missingDays.length : 0; // 빈 날은 0원이 아니라 "미입력"
   const missingFixed = missingFixedCosts(ledger.prevTxs, ledger.txs, ledger.rules, ledger.lastBankDate, cur.fixedCosts);
   const findingsInput: FindingsInput = {
@@ -180,7 +184,8 @@ export default function PnlPage() {
           <Formula pnl={pnl} />
           {(estimateTotal > 0 || missingSales > 0) && (
             <p className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
-              {estimateTotal > 0 && <span className="rounded bg-violet-100 px-1.5 py-0.5 font-bold text-violet-900">어림 {won(estimateTotal)} 섞임 — 확정 아님</span>}
+              {guessTotal > 0 && <span className="rounded bg-violet-100 px-1.5 py-0.5 font-bold text-violet-900">어림 {won(guessTotal)} 섞임 — 확정 아님</span>}
+              {unpaidTotal > 0 && <span className="rounded bg-sky-100 px-1.5 py-0.5 font-bold text-sky-900">아직 안 낸 돈 {won(unpaidTotal)} 포함 — 명세서 금액이라 확정</span>}
               {missingSales > 0 && <span className="rounded bg-stone-100 px-1.5 py-0.5 font-bold text-stone-700">매출 미입력 {missingSales}일 — 넣으면 이익이 바뀌어요</span>}
             </p>
           )}
@@ -219,7 +224,7 @@ export default function PnlPage() {
         {/* 진행 중인 달을 한 달 전체인 지난달과 견주면 늘 ▼ 로 보인다 (10/27 사장님 "임대료가 내려간 건 아니잖아") */}
         {hasPrev && month === today.slice(0, 7) && (
           <p className="mb-1 rounded-lg bg-amber-50 px-2 py-1.5 text-xs text-amber-900">
-            이번 달은 아직 {Number(today.slice(8, 10))}일까지라 매출·재료비·인건비가 지난달(한 달 전체)보다 적게 보여요. 월말·다음 달 10일에 나갈 관리비·원천세·석쇠·가스·로열티는 &quot;어림&quot;으로 채워 두었어요.
+            이번 달은 아직 {Number(today.slice(8, 10))}일까지라 매출·재료비·인건비가 지난달(한 달 전체)보다 적게 보여요. 월말·다음 달 10일에 나갈 관리비·원천세·석쇠·가스·로열티는 청구서 금액으로 채워 두었어요 (청구서가 아직 없으면 지난달 금액으로 &quot;어림&quot;).
           </p>
         )}
         <p className="mb-1 rounded-lg bg-stone-50 px-2 py-1.5 text-xs text-stone-600">
@@ -234,22 +239,34 @@ export default function PnlPage() {
         {pnl.estimates.length > 0 && (
           <details className="mb-1 rounded-lg bg-violet-50 px-2 py-1.5 text-xs text-violet-900">
             <summary className="cursor-pointer">
-              <b>어림값 {won(estimateTotal)}</b>이 들어 있어요 — 통장에서 아직 안 나간 돈이라 미리 채웠어요. 나가면 실제 금액으로 바뀌어요. <span className="underline">자세히</span>
+              통장에서 아직 안 나간 돈 <b>{won(estimateTotal)}</b>을 미리 채웠어요 —{" "}
+              {unpaidTotal > 0 && (
+                <>
+                  명세서·청구서 금액(확정) <b>{won(unpaidTotal)}</b>
+                  {guessTotal > 0 && " · "}
+                </>
+              )}
+              {guessTotal > 0 && (
+                <>
+                  어림 <b>{won(guessTotal)}</b>
+                </>
+              )}
+              . <span className="underline">자세히</span>
             </summary>
             <ul className="mt-1.5 space-y-1.5">
               {pnl.laborUnpaid > 0 && (
                 <li>
-                  <b>인건비 {won(pnl.laborUnpaid)}</b> — 급여가 아직 안 나가서 오늘 탭 근무(시간 × 시급)와 월 고정 인건비(월급·4대보험, 오늘 탭 “직원·채널 설정”)로 채웠어요.
+                  <b>인건비 {won(pnl.laborUnpaid)}</b> (어림) — 급여가 아직 안 나가서 오늘 탭 근무(시간 × 시급)와 월 고정 인건비(월급·4대보험, 오늘 탭 “직원·채널 설정”)로 채웠어요.
                 </li>
               )}
               {pnl.materialUnpaid > 0 && (
                 <li>
-                  <b>외상 재료비 {won(pnl.materialUnpaid)}</b> — 매입 영수증에는 있는데 통장에서 아직 안 나간 돈이에요(주류 월말 결제, 거래처 외상, 다음 달 10일 대금). {monthLabel(month).slice(6)}에 받은 재료는 {monthLabel(month).slice(6)} 원가라서 미리 넣어 둬요.
+                  <b>외상 재료비 {won(pnl.materialUnpaid)}</b> (확정 · 영수증 금액) — 매입 영수증에는 있는데 통장에서 아직 안 나간 돈이에요(주류 월말 결제, 거래처 외상, 다음 달 10일 대금). {monthLabel(month).slice(6)}에 받은 재료는 {monthLabel(month).slice(6)} 원가라서 미리 넣어 둬요.
                 </li>
               )}
               {pnl.fixedUnpaid > 0 && (
                 <li>
-                  <b>고정비 {won(pnl.fixedUnpaid)}</b> ({pnl.estimates.filter((e) => e.kind === "fixed").map((e) => e.what).join(", ")}) — 청구서는 왔는데 다음 달 초에 나가는 돈이에요. 금액은{" "}
+                  <b>고정비 {won(pnl.fixedUnpaid)}</b> ({pnl.estimates.filter((e) => e.kind === "fixed").map((e) => `${e.what} ${e.confirmed ? "확정" : "어림 — 이 달 청구서 금액이 없어 지난달 금액"}`).join(", ")}) — 다음 달 초에 나가는 돈이에요. 청구서가 오면 금액을{" "}
                   <Link href="/rules" className="font-bold underline">
                     규칙 탭
                   </Link>
@@ -267,7 +284,8 @@ export default function PnlPage() {
               diff={diff[line.label] ?? null}
               open={open === line.label}
               onToggle={() => setOpen(open === line.label ? null : line.label)}
-              estimated={pnl.estimates.some((e) => e.major === line.label)}
+              estimated={pnl.estimates.some((e) => e.major === line.label && !e.confirmed)}
+              unpaid={pnl.estimates.some((e) => e.major === line.label && e.confirmed)}
             />
           ))}
         </ul>
@@ -434,7 +452,7 @@ function Formula({ pnl }: { pnl: Pnl }) {
   );
 }
 
-function PnlRow({ line, diff, open, onToggle, estimated = false }: { line: PnlLine; diff: number | null; open: boolean; onToggle: () => void; estimated?: boolean }) {
+function PnlRow({ line, diff, open, onToggle, estimated = false, unpaid = false }: { line: PnlLine; diff: number | null; open: boolean; onToggle: () => void; estimated?: boolean; unpaid?: boolean }) {
   const strong = line.kind !== "cost";
   const canOpen = line.kind === "cost" && (line.minors?.length ?? 0) > 0;
   return (
@@ -449,6 +467,7 @@ function PnlRow({ line, diff, open, onToggle, estimated = false }: { line: PnlLi
           {line.label}
           {line.label === "임대료" && <span className="ml-1 rounded bg-orange-100 px-1.5 py-0.5 text-[11px] font-bold text-orange-700">월세+관리비</span>}
           {estimated && <span className="ml-1 rounded bg-violet-100 px-1.5 py-0.5 text-[11px] font-bold text-violet-900">어림</span>}
+          {unpaid && !estimated && <span className="ml-1 rounded bg-sky-100 px-1.5 py-0.5 text-[11px] font-bold text-sky-900">안 낸 돈 포함</span>}
           {canOpen && <span className="ml-1 text-[11px] text-stone-400">{open ? "▲" : "▼"}</span>}
         </span>
         <span className="num flex flex-col items-end text-right sm:flex-row sm:items-baseline sm:gap-2">

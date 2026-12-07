@@ -29,6 +29,16 @@ export interface FixedCostGap {
   amount: number; // 이 달 청구서 금액
   paid: number; // 그 달 통장에서 이미 나간 금액
   gap: number; // 아직 안 나간 몫 (이만큼 손익에 채운다)
+  // 이 달 청구서·견적서 금액을 적어 둔 것인가 (확정, 아직 안 냄). 아니면 지난 달 금액을 이어 쓴 어림이다.
+  // 달마다 금액이 없는 고정비(석쇠 대여처럼 정액)는 계약 금액이라 확정으로 본다.
+  // (2026-12-07 사장님: "명세표를 줬으면 그 금액이 확정이지 왜 어림이라 표현하지?")
+  confirmed: boolean;
+}
+
+/** 이 달 금액이 청구서대로 적힌 것인가 — 지난 달 금액을 이어 쓰면 어림 */
+export function confirmedFor(c: FixedCost, month: Month): boolean {
+  if (!c.amounts || !Object.keys(c.amounts).length) return true;
+  return Object.prototype.hasOwnProperty.call(c.amounts, month);
 }
 
 export const emptyFixedCost = (month?: Month): FixedCost => ({
@@ -74,7 +84,7 @@ export function fixedCostGaps(costs: FixedCost[], txs: Transaction[], month: Mon
     .map(({ cost, amount }) => {
       const key = cost.payeeKeyword.trim();
       const paid = lines.filter((t) => t.payee.includes(key) && t.major === cost.major && t.minor === cost.minor).reduce((a, t) => a + t.out - t.in, 0);
-      return { cost, amount, paid, gap: Math.max(0, Math.round(amount - paid)) };
+      return { cost, amount, paid, gap: Math.max(0, Math.round(amount - paid)), confirmed: confirmedFor(cost, month) };
     });
 }
 

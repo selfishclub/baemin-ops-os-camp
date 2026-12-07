@@ -172,7 +172,7 @@ export function buildJournal(inp: JournalInput): JournalEntry[] {
   // ④ 어림 — 아직 통장에서 안 나간 인건비·고정비 (손익과 같은 금액)
   for (const e of inp.pnl.estimates) {
     if (e.kind === "material" || !e.amount) continue;
-    out.push({ date: end, memo: `${e.what} (어림)`, source: "어림", lines: [dr(e.kind === "labor" ? "노무관리비급여" : (e.minor ?? e.what.replace(/\s*\(.*$/, "")), e.amount), cr(ACCRUED, e.amount)] });
+    out.push({ date: end, memo: `${e.what} (${e.confirmed ? "미지급" : "어림"})`, source: "어림", lines: [dr(e.kind === "labor" ? "노무관리비급여" : (e.minor ?? e.what.replace(/\s*\(.*$/, "")), e.amount), cr(ACCRUED, e.amount)] });
   }
   return out.sort((a, b) => a.date.localeCompare(b.date));
 }

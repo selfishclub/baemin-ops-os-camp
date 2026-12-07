@@ -37,8 +37,10 @@ export function monthSummaryText(i: SummaryTextInput): string {
     .map((l) => `${l.label} ${n(l.amount)}`);
   if (big.length) out.push(`큰 비용: ${big.join(" · ")}`);
   if (pnl.ownerDraw > 0) out.push(`가져간 돈(생활비) ${n(pnl.ownerDraw)}원 — 비용엔 안 넣음`);
-  const est = pnl.estimates.reduce((a, e) => a + e.amount, 0);
-  if (est > 0) out.push(`※ 어림값 ${n(est)}원 포함 (아직 통장에서 안 나간 돈)`);
+  const guess = pnl.estimates.filter((e) => !e.confirmed).reduce((a, e) => a + e.amount, 0);
+  const unpaid = pnl.estimates.filter((e) => e.confirmed).reduce((a, e) => a + e.amount, 0);
+  if (unpaid > 0) out.push(`※ 아직 안 낸 돈 ${n(unpaid)}원 포함 (명세서·청구서 금액이라 확정)`);
+  if (guess > 0) out.push(`※ 어림값 ${n(guess)}원 포함 (금액이 아직 안 정해진 돈)`);
   if (i.missingDays > 0) out.push(`※ 매출 미입력 ${i.missingDays}일`);
   return out.join("\n");
 }

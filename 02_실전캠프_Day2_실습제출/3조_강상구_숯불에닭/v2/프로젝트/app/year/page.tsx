@@ -54,7 +54,7 @@ export default function YearPage() {
               <Stat label="내가 가져간 돈" value={won(data.ownerDraw)} />
               <Stat label="자료 있는 달" value={`${data.months.length}개월`} sub={`마감 ${data.months.filter((m) => m.closed).length}개월`} />
             </div>
-            {data.estimated > 0 && <p className="text-[11px] text-violet-900">어림값 {won(data.estimated)}이 섞여 있어요 (급여·외상·고정비가 아직 통장에서 안 나간 달).</p>}
+            {data.estimated > 0 && <p className="text-[11px] text-violet-900">어림값 {won(data.estimated)}이 섞여 있어요 (급여처럼 금액이 아직 안 정해진 몫. 명세서가 있는 외상·청구서는 확정이라 뺐어요).</p>}
           </>
         )}
       </section>
