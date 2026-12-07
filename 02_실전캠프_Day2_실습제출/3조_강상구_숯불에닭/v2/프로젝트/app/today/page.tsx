@@ -14,6 +14,8 @@ import { DeliveryStatementError, parseBaeminStatement, type ParsedDeliveryStatem
 import { dailyOrdersFromExport, type DailyOrderFillSet } from "@/lib/baemin/settle";
 import { assignPayCard, parsePosDaily, posCardGaps, posOnlyFill, PosDailyError, type ParsedPosDaily, type PayCardAssign } from "@/lib/posDaily";
 import { CARDSALES_KEY, type CardsalesData } from "@/lib/cardsales";
+import { mergePosReports, parsePosAbcGrid } from "@/lib/costing/okpos";
+import { POS_KEY_PREFIX, type PosSalesReport } from "@/lib/costing/types";
 import { useExport } from "@/components/useExport";
 import { checkDay, dayTotals, daysInMonth, hoursBetween, monthHoursByStaff, monthSummary, normalizeTime, shiftDate, todayStr, weekHoursByStaff, type DailyIssue } from "@/lib/daily";
 import { num, pctText, won } from "@/lib/format";
@@ -226,8 +228,10 @@ export default function TodayPage() {
   // 오케이포스에서 바로 받기 — 리뷰 도우미가 Aside(사장님이 로그인해 둔 창)에서 승인현황 엑셀을 내려받아 건네준다.
   // 받은 파일은 위 "올리기"와 똑같이 미리보기 → 확인 → 넣기 로 간다. 로그인·비밀번호는 프로그램이 건드리지 않는다.
   const [posBusy, setPosBusy] = useState(false);
+  const [prodMsg, setProdMsg] = useState<{ tone: "ok" | "warn"; text: string } | null>(null);
   async function fetchFromPos() {
     setCardFileMsg(null);
+    setProdMsg(null);
     setPosBusy(true);
     try {
       const helper = process.env.NEXT_PUBLIC_HELPER_URL || "http://127.0.0.1:4599";
@@ -238,7 +242,7 @@ export default function TodayPage() {
       const to = local(new Date());
       const weekAgo = local(new Date(Date.now() - 6 * 86_400_000));
       const res = await fetch(`${helper}/okpos/fetch`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ from: weekAgo, to }) });
-      const j = (await res.json()) as { ok: boolean; message?: string; needLogin?: boolean; fileName?: string; base64?: string; from?: string; to?: string; daily?: { fileName: string; base64: string } | null; dailyError?: string | null };
+      const j = (await res.json()) as { ok: boolean; message?: string; needLogin?: boolean; fileName?: string; base64?: string; from?: string; to?: string; daily?: { fileName: string; base64: string } | null; dailyError?: string | null; prod?: { month: string; from: string; to: string; base64: string }[]; prodError?: string | null };
       if (!j.ok || !j.base64) {
         setCardFileMsg({ tone: "error", text: j.needLogin ? "오케이포스 로그인이 필요해요. 리뷰 수집기 폴더에서 npm run login:source -- okpos 를 돌리고 Aside 창에서 로그인한 뒤 다시 눌러 주세요." : (j.message ?? "받지 못했어요.") });
         return;
@@ -261,6 +265,29 @@ export default function TodayPage() {
           console.warn("포스 일별종합을 읽지 못했어요", e instanceof PosDailyError ? e.message : e);
         }
       }
+      // 메뉴별 판매 → 원가율 화면(레시피 기준 원가율). 그 달 1일부터 받은 날까지라 같은 달 자료를 통째로 바꿔 끼운다
+      // (2026-12-07: 마감 때 안 받아서 11/16~12/6 이 비어 원가율 화면에 12월이 안 나왔다)
+      const got: string[] = [];
+      const bad: string[] = j.prodError ? [j.prodError] : [];
+      for (const p of j.prod ?? []) {
+        try {
+          const XLSX = await import("xlsx");
+          const wb = XLSX.read(toBytes(p.base64), { type: "array" });
+          const parsed = parsePosAbcGrid(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: null }) as never[][]);
+          const prev = await getStore().getSetting<PosSalesReport>(POS_KEY_PREFIX + parsed.month);
+          const merged = mergePosReports(prev, parsed);
+          if (merged.mode === "conflict") {
+            bad.push(merged.message);
+            continue;
+          }
+          await getStore().saveSetting(POS_KEY_PREFIX + parsed.month, merged.report);
+          got.push(`${merged.report.periodStart.slice(5).replace("-", "/")}~${merged.report.periodEnd.slice(5).replace("-", "/")}`);
+        } catch (e) {
+          bad.push(`${p.from}~${p.to} 메뉴별 판매를 넣지 못했어요 (${e instanceof Error ? e.message : e})`);
+        }
+      }
+      if (got.length || bad.length)
+        setProdMsg({ tone: bad.length ? "warn" : "ok", text: [got.length ? `메뉴별 판매 ${got.join(", ")}를 원가율 화면에 넣었어요.` : "", ...bad].filter(Boolean).join(" ") });
       await readCardBytes(toBytes(j.base64), j.fileName ?? "카드승인현황.xls");
     } catch (e) {
       setCardFileMsg({ tone: "error", text: e instanceof CardApprovalError ? e.message : "도우미에 연결하지 못했어요. 리뷰 수집기 폴더에서 npm run helper 를 켜 주세요." });
@@ -545,6 +572,11 @@ export default function TodayPage() {
             {cardFileMsg && (
               <div className="mt-2">
                 <Notice tone={cardFileMsg.tone}>{cardFileMsg.text}</Notice>
+              </div>
+            )}
+            {prodMsg && (
+              <div className="mt-2">
+                <Notice tone={prodMsg.tone}>{prodMsg.text}</Notice>
               </div>
             )}
           </div>

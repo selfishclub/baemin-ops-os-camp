@@ -172,7 +172,7 @@ export default function CostingPage() {
           <div className="rounded-xl bg-sky-50 px-3 py-2 text-xs text-sky-950 ring-1 ring-sky-200">
             <ul className="list-disc space-y-0.5 pl-4">
               <li>
-                <b>넣는 것 ①</b> 포스 ASP → 매출관리 → 매출분석 → <b>상품ABC분석</b>을 한 달(1일~말일)로 받아 올리거나, 매일 그날 것만 올려도 이어 붙여져요
+                <b>넣는 것 ①</b> 마감 때 오늘 탭 「오케이포스에서 바로 가져오기」를 누르면 메뉴별 판매도 같이 들어와요. 손으로 넣을 땐 포스 ASP → 매출관리 → 매출분석 → <b>상품ABC분석</b>을 한 달(1일~말일)로 받아 올리거나, 매일 그날 것만 올려도 이어 붙여져요
               </li>
               <li>
                 <b>넣는 것 ②</b> (처음 한 번) 품목과 기준단가(대략값), 메뉴별 레시피(품목 + g/ml/개). “품목·레시피 설정”에서
