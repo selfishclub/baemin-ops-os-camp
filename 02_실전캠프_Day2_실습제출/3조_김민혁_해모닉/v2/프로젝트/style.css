@@ -1560,3 +1560,16 @@ input.won{text-align:right;font-variant-numeric:tabular-nums}
 .phTotal{margin:12px 0 0;padding-top:10px;border-top:2px solid var(--rule);font-size:15px}
 .warnTxt{color:var(--crit)}
 @media (max-width:420px){.phSub{flex-wrap:wrap}.phSub .phCat,.phSub .phAmt{flex:1 1 40%}}
+
+/* 그날 매출 상세 (2026-12-11) */
+.sdNav{display:flex;justify-content:space-between;gap:8px;margin-bottom:10px}
+.sdTot{border:1px solid var(--rule);border-radius:12px;padding:14px 16px;margin-bottom:6px}
+.sdBig{font-size:30px;font-weight:800;line-height:1.2;font-variant-numeric:tabular-nums}
+.sdCmp{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.sdGrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.sdCell{border:1px solid var(--rule);border-radius:10px;padding:10px 12px;min-width:0}
+.sdL{font-size:12.5px;color:var(--muted)}
+.sdV{font-size:19px;font-weight:700;font-variant-numeric:tabular-nums;margin-top:2px}
+.sdV small{font-size:12.5px;font-weight:500;margin-left:2px;color:var(--muted)}
+.sdS{font-size:12px;color:var(--muted);margin-top:2px}
+.sdKg td,.sdKg th{text-align:right}.sdKg th:first-child{text-align:left}

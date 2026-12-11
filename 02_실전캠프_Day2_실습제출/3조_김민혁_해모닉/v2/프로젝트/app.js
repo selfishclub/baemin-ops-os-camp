@@ -4254,7 +4254,7 @@ const App = (() => {
      staff.pay{type:'hour'|'month', amount} · staff.email */
   const SALES_F = [
     ['orders', '총주문', '건', 1], ['store', '매장 매출', '원', 100],
-    ['ordersS', '매장 주문', '건', 1], ['ordersD', '배달 주문', '건', 1], ['deliv', '배달 매출', '원', 100], ['take', '포장 매출', '원', 100],   // 2026-10-07 매장·배달 주문 건 분리 — 총주문은 자동 합
+    ['ordersS', '홀 팀수', '팀', 1], ['ordersD', '배달 건수', '건', 1], ['deliv', '배달 매출', '원', 100], ['take', '포장 매출', '원', 100],   // 2026-10-07 매장·배달 주문 건 분리 — 총주문은 자동 합
     ['total', '총매출', '원', 100], ['crab', '대게', 'kg', 0.1], ['king', '킹크랩', 'kg', 0.1], ['lob', '랍스터', 'kg', 0.1], ['liquor', '그중 주류 매출', '원', 100],
     ['crabS', '대게 매장', 'kg', 0.1], ['crabD', '대게 배달', 'kg', 0.1], ['kingS', '킹크랩 매장', 'kg', 0.1], ['kingD', '킹크랩 배달', 'kg', 0.1], ['lobS', '랍스터 매장', 'kg', 0.1], ['lobD', '랍스터 배달', 'kg', 0.1],
     ['crabP', '대게 포장', 'kg', 0.1], ['kingP', '킹크랩 포장', 'kg', 0.1], ['lobP', '랍스터 포장', 'kg', 0.1],   // 2026-10-10 안산점 건의: 포장 매출 칸은 있는데 포장 kg 칸이 없음
@@ -4277,7 +4277,12 @@ const App = (() => {
 
   /* 직원(사장님 모드 아님)은 매출을 입력만 한다 — 월 합계는 물론, 날마다의 금액도 모으면 월 매출이 되므로
      오늘·어제 것(방금 입력한 것을 고칠 수 있게)만 보이고 그보다 오래된 날의 금액은 가린다 (사장님 요청 2026-12-02) */
-  const salesHidden = (k) => !!k && ((staffLocked() && k < shift(dateKey(), -1)) || !!(((S.sales || {})[k]) || {}).hidden);   // hidden: 서버가 금액을 빼고 준 날
+  /* 2026-12-11 사장님 요청: 직원이 입력한 매출은 사장님만 본다 — 직원에게는 오늘 것도 다시 보여 주지 않는다.
+     staffView: 사장님 모드가 아닌 화면(직원 잠금 중이거나, 서버가 매출·급여를 빼고 준 사본)
+     salesMode(k): 'open' 사장님 — 보고 고침 · 'none' 아직 없음 — 입력 · 're' 직원 + 오늘·어제 것 있음 — 내용은 못 보고 처음부터 다시 입력만 · 'lock' 직원 + 지난 날 것 있음 — 손댈 수 없음 */
+  const staffView = () => staffLocked() || !!S._stripped;
+  const salesMode = (k) => { const r = (S.sales || {})[k]; if (!staffView() && !(r && r.hidden)) return 'open'; if (!r) return 'none'; return k >= shift(dateKey(), -1) ? 're' : 'lock'; };
+  const salesHidden = (k) => !!k && (staffView() || !!(((S.sales || {})[k]) || {}).hidden);   // 금액을 화면에 내지 않는 경우
   /* 한 달 매출 — 매출 입력이 우선, 없는 날은 마감 루틴 완료 창에 적은 금액(ev)으로 보충 */
   function monthSales(m) {
     let sum = 0; const seen = new Set();
@@ -4300,7 +4305,7 @@ const App = (() => {
     const auto = ([k, n, u]) => (u === '원')
       ? `<label class="autoF">${n} <small class="opt">${u} · 자동 합계</small><input type="text" class="sfIn won" data-k="${k}" data-won value="${wonStr(r[k])}" inputmode="numeric" placeholder="자동"></label>`
       : `<label class="autoF">${n} <small class="opt">${u} · 자동 합계</small><input type="number" class="sfIn" data-k="${k}" min="0" step="1" value="${r[k] ?? ''}" inputmode="decimal" placeholder="자동"></label>`;
-    return `<div class="mlabel">주문 건 — 매장 · 배달 따로 넣으면 총주문은 자동</div>
+    return `<div class="mlabel">손님 수 — 홀에 받은 팀수와 배달 건수를 넣으면 총주문은 자동 (팀당·건당 객단가 계산에 씁니다)</div>
       <div class="frow3">${inp(SALES_F[2])}${inp(SALES_F[3])}${auto(SALES_F[0])}</div>
       <div class="mlabel">매출 — 매장 · 배달 · 포장을 넣으면 총매출은 자동</div>
       <div class="frow3">${inp(SALES_F[1])}${inp(SALES_F[4])}${inp(SALES_F[5])}</div>
@@ -4384,9 +4389,12 @@ const App = (() => {
     if (r && r.s === 'done') r.ev = salesTotal(S.sales[k]);
   }
   function salesForm(k) {
-    if (k && salesOf(k) && salesHidden(k)) { banner('이 날 매출은 사장님만 볼 수 있습니다', '직원은 오늘·어제 입력한 것만 고칠 수 있습니다. 고칠 것이 있으면 사장님께 말씀해 주세요.'); return; }
-    const cur = k ? salesOf(k) : null;
-    modal(cur ? `${kdate(k)} 매출 수정` : '매출 입력', `
+    const mode = k ? salesMode(k) : 'none';
+    if (mode === 'lock') { banner('이 날 매출은 사장님만 볼 수 있습니다', '지난 날짜에 이미 입력된 매출은 사장님만 고칠 수 있습니다. 고칠 것이 있으면 사장님께 말씀해 주세요.'); return; }
+    const cur = k && mode === 'open' ? salesOf(k) : null;   // 직원에게는 이미 입력한 내용을 다시 보여 주지 않는다
+    const re = mode === 're';
+    modal(cur ? `${kdate(k)} 매출 수정` : re ? `${kdate(k)} 매출 다시 입력` : '매출 입력', `
+      ${re ? `<div class="notice warn"><b>이 날 매출은 이미 입력돼 있습니다.</b><div class="hint keep">입력한 내용은 사장님만 볼 수 있어 여기에 다시 보이지 않습니다. 잘못 넣었으면 <b>모든 칸을 처음부터 다시</b> 적어 저장하세요. 저장하면 이전 내용이 지금 적은 것으로 바뀝니다.</div></div>` : ''}
       <label>날짜<input type="date" id="sfD" value="${esc(k || dateKey())}" max="${dateKey()}"></label>
       ${salesFields(cur)}
       ${cur ? `<div class="rowbtns"><button class="btn danger sm" data-act="salesDel" data-k="${k}">이 날 매출 삭제</button></div>` : ''}
@@ -4394,12 +4402,15 @@ const App = (() => {
       const d = $('#sfD').value;
       if (!d || d > dateKey()) { alert('오늘까지의 날짜만 넣을 수 있습니다.'); return false; }
       const vals = readSalesFields(); if (!vals) return false;
-      if ((!cur || d !== k) && salesOf(d) && salesHidden(d)) { alert(`${kdate(d)} 매출은 이미 입력돼 있습니다. 지난 날짜를 고치는 것은 사장님만 할 수 있습니다.`); return false; }
-      if ((!cur || d !== k) && salesOf(d)) { if (!confirm(`${kdate(d)} 매출이 이미 있습니다. 덮어쓸까요?`)) return false; }
+      if ((!cur || d !== k) && salesOf(d)) {
+        if (salesMode(d) === 'lock') { alert(`${kdate(d)} 매출은 이미 입력돼 있습니다. 지난 날짜를 고치는 것은 사장님만 할 수 있습니다.`); return false; }
+        if (!confirm(staffView() ? `${kdate(d)} 매출이 이미 입력돼 있습니다.\n지금 적은 내용으로 바꿀까요? (이전 내용은 지워집니다)` : `${kdate(d)} 매출이 이미 있습니다. 덮어쓸까요?`)) return false;
+      }
       if (cur && d !== k) delete S.sales[k];
       saveSales(d, vals, 'input');
       S.ui.smonth = d.slice(0, 7);
       save(); render();
+      if (staffView()) banner(`${kdate(d)} 매출을 저장했습니다`, '입력한 내용은 사장님만 볼 수 있습니다.');
     }, '저장');
     syncKgTotals(); syncSalesTotals();
   }
@@ -4408,14 +4419,14 @@ const App = (() => {
     let h = `<div class="hd"><div><h2>매출 입력</h2><div class="sub keep">마감 때 "포스 마감·매출 정산"을 완료하면 여기에 쌓입니다. 빠진 날은 줄을 눌러 채우세요.</div></div>
       <div class="mnav"><button class="dnav" data-act="smonthNav" data-d="-1" aria-label="이전 달">‹</button><span class="mtitle">${monthLabel(m)}</span><button class="dnav" data-act="smonthNav" data-d="1" aria-label="다음 달">›</button>
         <button class="btn primary" data-act="salesAdd">+ 매출 입력</button></div></div>`;
-    h += `<div class="notice"><b>🔒 월 합계와 지난 날짜의 금액은 사장님만 볼 수 있습니다.</b><div class="hint keep">여기서는 입력했는지만 보입니다. 오늘·어제 입력한 것은 줄을 눌러 고칠 수 있고, 그보다 오래된 날을 고쳐야 하면 사장님께 말씀해 주세요.</div></div>`;
+    h += `<div class="notice"><b>🔒 입력한 매출은 사장님만 볼 수 있습니다.</b><div class="hint keep">여기서는 입력했는지만 보입니다. 잘못 넣었으면 오늘·어제 것은 줄을 눌러 처음부터 다시 입력할 수 있고, 그보다 오래된 날은 사장님께 말씀해 주세요.</div></div>`;
     if (!dates.length) return h + `<div class="notice"><b>아직 오지 않은 달입니다.</b></div>`;
     h += `<div class="tkLogWrap"><table class="tkLog"><thead><tr><th>날짜</th><th>상태</th><th>입력자</th></tr></thead><tbody>`;
     dates.slice().reverse().forEach((k) => {
       const r = salesOf(k), d = new Date(k + 'T00:00:00'), lb = `${k.slice(5)} ${WD[d.getDay()]}`;
       if (!r) h += `<tr class="rowbtn empty" data-act="salesEdit" data-k="${k}"><td>${lb}</td><td><span class="chip missed">미입력</span> <small>눌러서 입력</small></td><td></td></tr>`;
-      else if (salesHidden(k)) h += `<tr><td>${lb}</td><td><span class="chip ok">입력됨 ✓</span></td><td>${esc(r.by || '')}</td></tr>`;
-      else h += `<tr class="rowbtn" data-act="salesEdit" data-k="${k}"><td>${lb}</td><td><span class="chip ok">입력됨 ✓</span> <small>눌러서 확인·수정</small></td><td>${esc(r.by || '')}</td></tr>`;
+      else if (salesMode(k) === 're') h += `<tr class="rowbtn" data-act="salesEdit" data-k="${k}"><td>${lb}</td><td><span class="chip ok">입력됨 ✓</span> <small>잘못 넣었으면 눌러서 다시 입력</small></td><td>${esc(r.by || '')}</td></tr>`;
+      else h += `<tr><td>${lb}</td><td><span class="chip ok">입력됨 ✓</span></td><td>${esc(r.by || '')}</td></tr>`;
     });
     return h + `</tbody></table></div>`;
   }
@@ -4457,14 +4468,59 @@ const App = (() => {
     const cell = (v, u) => (v == null ? '<span class="dim">–</span>' : (u === 'kg' ? fmtKg(v) : Number(v).toLocaleString('ko-KR')));
     const kgCell = (r, k) => { const t = r[k]; if (kv !== 'all') return cell(r[k + kv], 'kg'); const s = r[k + 'S'], d = r[k + 'D'], pv = r[k + 'P']; return `${cell(t, 'kg')}${(s != null || d != null || pv != null) ? `<br><small class="dim">매장 ${fmtKg(s || 0) || '0kg'} · 배달 ${fmtKg(d || 0) || '0kg'}${pv != null ? ` · 포장 ${fmtKg(pv) || '0kg'}` : ''}</small>` : ''}`; };
     const kgHead = kv === 'S' ? ' (매장)' : kv === 'D' ? ' (배달)' : kv === 'P' ? ' (포장)' : '';
-    h += `<div class="tkLogWrap"><table class="tkLog"><thead><tr><th>날짜</th><th class="r">총주문</th><th class="r">매장</th><th class="r">배달</th><th class="r">포장</th><th class="r">총매출</th><th class="r">대게${kgHead}</th><th class="r">킹크랩${kgHead}</th><th class="r">랍스터${kgHead}</th><th class="r">주류</th><th>입력자</th></tr></thead><tbody>`;
+    /* 2026-12-11 사장님 요청: 일별로 팀수·객단가가 바로 보이게 — 열로 꺼내고, 줄을 누르면 그날 상세 창 */
+    const teamCell = (r) => (r.ordersS == null ? '<span class="dim">–</span>' : `<span style="white-space:nowrap"><b>${Number(r.ordersS).toLocaleString('ko-KR')}</b><small class="dim">팀</small></span>`);
+    const perCell = (amt, n) => (n > 0 && amt != null ? fmtWon(Math.round(Number(amt) / Number(n))) : '<span class="dim">–</span>');
+    h += `<div class="tkLogWrap"><table class="tkLog"><thead><tr><th>날짜</th><th class="r">총매출</th><th class="r">홀 팀수</th><th class="r">팀당 객단가</th><th class="r">배달 건수</th><th class="r">건당 객단가</th><th class="r">매장</th><th class="r">배달</th><th class="r">포장</th><th class="r">대게${kgHead}</th><th class="r">킹크랩${kgHead}</th><th class="r">랍스터${kgHead}</th><th class="r">주류</th><th>입력자</th></tr></thead><tbody>`;
     dates.slice().reverse().forEach((k) => {
       const r = salesOf(k), d = new Date(k + 'T00:00:00'), lb = `${k.slice(5)} ${WD[d.getDay()]}`;
-      h += r ? `<tr class="rowbtn" data-act="salesEdit" data-k="${k}"><td>${lb}</td><td class="r">${cell(r.orders)}${(r.ordersS != null || r.ordersD != null) ? `<br><small class="dim">매장 ${r.ordersS ?? 0} · 배달 ${r.ordersD ?? 0}</small>` : ''}</td><td class="r">${cell(r.store)}${(r.ordersS > 0 && r.store != null) ? `<br><small class="dim">팀당 ${fmtWon(Math.round(Number(r.store) / Number(r.ordersS)))}</small>` : ''}</td><td class="r">${cell(r.deliv)}${(r.ordersD > 0 && r.deliv != null) ? `<br><small class="dim">건당 ${fmtWon(Math.round(Number(r.deliv) / Number(r.ordersD)))}</small>` : ''}</td><td class="r">${cell(r.take)}</td><td class="r"><b>${fmtWon(salesTotal(r))}</b>${payLine(r) ? `<br><small class="dim">${payLine(r)}</small>` : ''}${(r.coupon != null || r.reviews != null) ? `<br><small class="dim">🎟️ 쿠폰 ${r.coupon ?? '–'}장${r.reviews != null ? ` · 리뷰 ${r.reviews}건` : ''}</small>` : ''}${r.note ? `<br><small class="dim" title="${esc(r.note)}">📝 ${esc(r.note.length > 18 ? r.note.slice(0, 18) + '…' : r.note)}</small>` : ''}</td><td class="r">${kgCell(r, 'crab')}</td><td class="r">${kgCell(r, 'king')}</td><td class="r">${kgCell(r, 'lob')}</td><td class="r">${cell(r.liquor)}</td><td>${esc(r.by || '')}${r.src === 'csv' ? ' <span class="chip missed">CSV</span>' : ''}</td></tr>`
-        : `<tr class="rowbtn empty" data-act="salesEdit" data-k="${k}"><td>${lb}</td><td colspan="10" style="text-align:left"><span class="chip missed">미입력</span> <small>눌러서 입력</small></td></tr>`;
+      h += r ? `<tr class="rowbtn" data-act="salesDay" data-k="${k}" title="눌러서 그날 상세 보기"><td>${lb}</td>
+          <td class="r"><b>${fmtWon(salesTotal(r))}</b>${payLine(r) ? `<br><small class="dim">${payLine(r)}</small>` : ''}${(r.coupon != null || r.reviews != null) ? `<br><small class="dim">🎟️ 쿠폰 ${r.coupon ?? '–'}장${r.reviews != null ? ` · 리뷰 ${r.reviews}건` : ''}</small>` : ''}${r.note ? `<br><small class="dim" title="${esc(r.note)}">📝 ${esc(r.note.length > 18 ? r.note.slice(0, 18) + '…' : r.note)}</small>` : ''}</td>
+          <td class="r">${teamCell(r)}</td><td class="r">${perCell(r.store, r.ordersS)}</td>
+          <td class="r">${r.ordersD == null ? '<span class="dim">–</span>' : `<span style="white-space:nowrap"><b>${Number(r.ordersD).toLocaleString('ko-KR')}</b><small class="dim">건</small></span>`}</td><td class="r">${perCell(r.deliv, r.ordersD)}</td>
+          <td class="r">${cell(r.store)}</td><td class="r">${cell(r.deliv)}</td><td class="r">${cell(r.take)}</td>
+          <td class="r">${kgCell(r, 'crab')}</td><td class="r">${kgCell(r, 'king')}</td><td class="r">${kgCell(r, 'lob')}</td><td class="r">${cell(r.liquor)}</td>
+          <td>${esc(r.by || '')}${r.src === 'csv' ? ' <span class="chip missed">CSV</span>' : ''}</td></tr>`
+        : `<tr class="rowbtn empty" data-act="salesEdit" data-k="${k}"><td>${lb}</td><td colspan="13" style="text-align:left"><span class="chip missed">미입력</span> <small>눌러서 입력</small></td></tr>`;
     });
     h += `</tbody></table></div>`;
     return h;
+  }
+  /* 그날 매출 상세 (사장님만) — 팀수 · 객단가 · 채널 비중 · kg · 결제 수단 · 쿠폰까지 한 창에. 이달 평균 · 지난주 같은 요일과 비교 */
+  function salesDayModal(k) {
+    const r = salesOf(k);
+    if (!r || salesHidden(k)) { salesForm(k); return; }
+    const d = new Date(k + 'T00:00:00'), tot = salesTotal(r), n = (v) => Number(v) || 0;
+    const won = (v) => (v == null ? '–' : fmtWon(v)), share = (v) => (v != null && tot ? ` <small class="dim">${Math.round(n(v) / tot * 100)}%</small>` : '');
+    const per = (amt, cnt) => (cnt > 0 && amt != null ? Math.round(n(amt) / n(cnt)) : null);
+    const kgAll = salesKg(r), kgS = kgCh(r, 'S');
+    const paidAny = ['cash', 'transfer', 'voucher', 'gifticon'].some((f) => r[f] != null);
+    const rest = paidAny ? Math.max(0, tot - ['cash', 'transfer', 'voucher', 'gifticon'].reduce((a2, f) => a2 + n(r[f]), 0)) : null;
+    const others = salesDates().filter((x) => x.slice(0, 7) === k.slice(0, 7) && x !== k), avg = others.length ? others.reduce((a2, x) => a2 + salesTotal(S.sales[x]), 0) / others.length : 0;
+    const lw = salesOf(shift(k, -7)), lwTot = lw ? salesTotal(lw) : 0;
+    const cmp = (base, label) => { if (!base || !tot) return ''; const p = Math.round((tot - base) / base * 100); return `<span class="chip ${p >= 0 ? 'ok' : 'missed'}">${label} ${p >= 0 ? '+' : ''}${p}%</span>`; };
+    const cellBox = (label, value, sub) => `<div class="sdCell"><div class="sdL">${label}</div><div class="sdV">${value}</div>${sub ? `<div class="sdS">${sub}</div>` : ''}</div>`;
+    const filledAll = salesDates(), idx = filledAll.indexOf(k), prev = idx > 0 ? filledAll[idx - 1] : null, next = idx >= 0 && idx < filledAll.length - 1 ? filledAll[idx + 1] : null;
+    const kgRow = ([f, name]) => (r[f] == null && r[f + 'S'] == null && r[f + 'D'] == null && r[f + 'P'] == null) ? '' : `<tr><th>${name}</th><td>${fmtKg(n(r[f + 'S'])) || '–'}</td><td>${fmtKg(n(r[f + 'D'])) || '–'}</td><td>${fmtKg(n(r[f + 'P'])) || '–'}</td><td><b>${fmtKg(n(r[f])) || '–'}</b></td></tr>`;
+    const kgRows = KG_SP.map(kgRow).join('');
+    const prices = [['priceCrab', '대게'], ['priceKing', '킹크랩'], ['priceLob', '랍스터']].filter(([f]) => r[f] != null).map(([f, nm]) => `${nm} ${fmtWon(r[f])}/kg`).join(' · ');
+    modal(`${k.slice(5, 7)}월 ${Number(k.slice(8))}일 ${WD[d.getDay()]}요일 매출`, `
+      <div class="sdNav"><button type="button" class="btn sm ghost" data-act="salesDay" data-k="${prev || ''}"${prev ? '' : ' disabled'}>‹ 이전 입력일</button><button type="button" class="btn sm ghost" data-act="salesDay" data-k="${next || ''}"${next ? '' : ' disabled'}>다음 입력일 ›</button></div>
+      <div class="sdTot"><div class="sdL">총매출</div><div class="sdBig">${fmtWon(tot)}</div><div class="sdCmp">${cmp(avg, '이달 다른 날 평균보다')} ${cmp(lwTot, '지난주 같은 요일보다')}</div></div>
+      <div class="mlabel">홀 (매장)</div>
+      <div class="sdGrid">${cellBox('고객 팀수', r.ordersS == null ? '–' : `${n(r.ordersS).toLocaleString('ko-KR')}<small>팀</small>`)}${cellBox('팀당 객단가', won(per(r.store, r.ordersS)), r.ordersS > 0 && r.store != null ? `매장 매출 ÷ ${n(r.ordersS)}팀` : '팀수·매장 매출을 넣으면 계산')}${cellBox('매장 매출', won(r.store) + share(r.store))}${cellBox('팀당 kg', r.ordersS > 0 && kgS > 0 ? fmtKg(Math.round(kgS / n(r.ordersS) * 100) / 100) : '–', r.ordersS > 0 && kgS > 0 ? `매장 ${fmtKg(kgS)} ÷ ${n(r.ordersS)}팀` : '매장 kg 를 넣으면 계산')}</div>
+      <div class="mlabel">배달 · 포장</div>
+      <div class="sdGrid">${cellBox('배달 건수', r.ordersD == null ? '–' : `${n(r.ordersD).toLocaleString('ko-KR')}<small>건</small>`)}${cellBox('건당 객단가', won(per(r.deliv, r.ordersD)), r.ordersD > 0 && r.deliv != null ? `배달 매출 ÷ ${n(r.ordersD)}건` : '')}${cellBox('배달 매출', won(r.deliv) + share(r.deliv))}${cellBox('포장 매출', won(r.take) + share(r.take))}</div>
+      ${kgRows ? `<div class="mlabel">판매 kg${kgAll > 0 ? ` <span class="opt">kg당 매출 ${fmtWon(Math.round(tot / kgAll))}</span>` : ''}</div>
+      <table class="kgTbl sdKg"><thead><tr><th></th><th>매장</th><th>배달</th><th>포장</th><th>합계</th></tr></thead><tbody>${kgRows}</tbody></table>${prices ? `<p class="hint keep" style="margin:6px 0 0">오늘의 단가 — ${prices}</p>` : ''}` : ''}
+      ${(r.liquor != null || paidAny || r.petty != null) ? `<div class="mlabel">주류 · 결제 수단</div>
+      <div class="sdGrid">${r.liquor != null ? cellBox('주류 매출', won(r.liquor), r.store ? `매장 매출의 ${Math.round(n(r.liquor) / n(r.store) * 100)}%` : '') : ''}${r.cash != null ? cellBox('현금', won(r.cash) + share(r.cash)) : ''}${r.transfer != null ? cellBox('계좌이체', won(r.transfer) + share(r.transfer)) : ''}${r.voucher != null ? cellBox('상품권', won(r.voucher)) : ''}${r.gifticon != null ? cellBox('기프티콘', won(r.gifticon)) : ''}${rest != null ? cellBox('카드·배달앱 등', won(rest) + share(rest), '총매출 − 현금·이체·상품권·기프티콘') : ''}${r.petty != null ? cellBox('시제(시재금)', won(r.petty)) : ''}</div>` : ''}
+      ${(r.coupon != null || r.reviews != null) ? `<div class="mlabel">리뷰 쿠폰</div>
+      <div class="sdGrid">${cellBox('쿠폰 배포', r.coupon == null ? '–' : `${n(r.coupon)}<small>장</small>`, r.coupon != null && r.ordersS > 0 ? `홀 ${n(r.ordersS)}팀 중 ${Math.round(n(r.coupon) / n(r.ordersS) * 100)}%에게` : '')}${cellBox('달린 리뷰', r.reviews == null ? '–' : `${n(r.reviews)}<small>건</small>`, r.coupon > 0 && r.reviews != null ? `쿠폰 대비 ${Math.round(n(r.reviews) / n(r.coupon) * 100)}%` : '')}</div>` : ''}
+      ${r.note ? `<div class="mlabel">비고</div><p style="margin:0;white-space:pre-wrap">${esc(r.note)}</p>` : ''}
+      <p class="hint keep" style="margin:12px 0 0">입력 ${esc(r.by || '이름 없음')} · ${esc(r.at || '')}${r.src === 'task' ? ' · 마감 루틴에서' : r.src === 'csv' ? ' · CSV 가져오기' : ''}</p>`,
+      () => { setTimeout(() => salesForm(k), 0); }, '✏️ 수정');
+    const x = $('#modal [data-act="mClose"]'); if (x) x.textContent = '닫기';
   }
 
   /* CSV 가져오기 — modules/a_sales/convert.py 가 만드는 sales_daily.csv 열 이름 기준 */
@@ -6118,9 +6174,11 @@ const App = (() => {
     if (t.ev === 'deaths') b += `<div class="mlabel">폐사 마릿수 — 없으면 0 그대로 두세요</div>
       <div class="sprow">${SPECIES.map((sp, i) =>
         `<label class="sp">${esc(sp)}<input type="number" class="spNum" data-sp="${esc(sp)}" min="0" step="1" value="0" inputmode="numeric"></label>`).join('')}</div>`;
-    const moneyKeep = t.ev === 'money' && salesHidden(key) && !!salesOf(key);   // 직원 + 지난 날짜 + 이미 입력됨 → 금액을 보여 주지도 바꾸지도 않는다
+    const moneyMode = t.ev === 'money' ? salesMode(key) : '';
+    const moneyKeep = moneyMode === 'lock';   // 직원 + 지난 날짜 + 이미 입력됨 → 금액을 보여 주지도 바꾸지도 않는다
     if (moneyKeep) b += `<div class="notice">🔒 이 날 매출은 이미 입력돼 있습니다. 금액은 그대로 두고 완료만 표시합니다.</div>`;
-    else if (t.ev === 'money') b += `<div class="mlabel">오늘 매출 — 포스 마감 화면을 보고 적으세요 (회계 › 매출 입력에 그대로 쌓입니다)</div>` + salesFields(salesOf(key));
+    else if (t.ev === 'money') b += (moneyMode === 're' ? `<div class="notice warn"><b>이 날 매출은 이미 입력돼 있습니다.</b><div class="hint keep">입력한 내용은 사장님만 볼 수 있어 다시 보이지 않습니다. 아래에 적어 완료하면 이전 내용이 지금 적은 것으로 바뀝니다 — 모든 칸을 처음부터 다시 적어 주세요.</div></div>` : '')
+      + `<div class="mlabel">오늘 매출 — 포스 마감 화면을 보고 적으세요 (회계 › 매출 입력에 그대로 쌓입니다)</div>` + salesFields(moneyMode === 'open' ? salesOf(key) : null);
     if (t.ev === 'kakao') b += `<label class="chk"><input type="checkbox" id="evKakao"> 카톡방에 사진을 보냈습니다</label>
       <p class="hint">사진은 앱이 아니라 카톡방에 남습니다. 이상이 있던 날은 아래에 한 줄 적어두면 나중에 앱에서 바로 찾을 수 있습니다.</p>`;
     if (memoMode !== 'off') b += `<label>어떻게 했나요 <span class="opt">${memoMode === 'req' ? '필수' : '선택'}</span><textarea id="evNote" rows="3" placeholder="${esc(t.notePh || (t.ev === 'deaths' || t.ev === 'kakao' || /수조|갑각류|염도/.test(t.title) ? '예: 수조 3번 온도 1도 내림 · 이끼 닦음 · 특이사항 없음' : '예: 룸 3번 벽 얼룩 세제로 닦음 · 부족한 것 채움 · 특이사항 없음'))}">${pre}</textarea></label>
@@ -6433,6 +6491,7 @@ const App = (() => {
         case 'lmonthNav': S.ui.lmonth = monthShiftKey(S.ui.lmonth || curMonth(), Number(b.dataset.d)); save(); render(); break;
         case 'salesAdd': salesForm(null); break;
         case 'salesEdit': salesForm(b.dataset.k); break;
+        case 'salesDay': if (b.dataset.k) salesDayModal(b.dataset.k); break;
         case 'salesDel': {
           if (!confirm('이 날 매출을 삭제할까요?')) return;
           delete S.sales[b.dataset.k];

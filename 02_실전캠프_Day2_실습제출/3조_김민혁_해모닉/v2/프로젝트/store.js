@@ -132,15 +132,15 @@ const Store = (() => {
   /* 서버 doc_strip 과 같은 규칙 — 이 기기 캐시에 넣기 전, 사장님 모드를 잠글 때 쓴다 */
   function stripDoc(v) {
     if (!v || typeof v !== 'object') return v;
-    const y = kstDay(-1), c = { ...v, _stripped: true };
-    if (v.sales && typeof v.sales === 'object') { c.sales = {}; Object.keys(v.sales).forEach((d) => { const r = v.sales[d] || {}; c.sales[d] = d >= y ? r : { by: r.by || '', at: r.at || '', hidden: true }; }); }
+    const c = { ...v, _stripped: true };
+    if (v.sales && typeof v.sales === 'object') { c.sales = {}; Object.keys(v.sales).forEach((d) => { const r = v.sales[d] || {}; c.sales[d] = { by: r.by || '', at: r.at || '', hidden: true }; }); }   // 12/11: 오늘 것도 — 입력한 매출은 사장님만 본다
     delete c.payroll;
     if (Array.isArray(v.staff)) c.staff = v.staff.map((st) => { if (!st || typeof st !== 'object' || !('pay' in st)) return st; const x = { ...st }; delete x.pay; return x; });
     const mt = (Array.isArray(v.templates) ? v.templates : []).find((t) => t && t.ev === 'money');
     if (mt && v.days && typeof v.days === 'object') {
       c.days = {};
       Object.keys(v.days).forEach((d) => { const day = v.days[d], r = day && day.inst && day.inst[mt.id];
-        if (d < y && r && r.ev != null) { const r2 = { ...r }; delete r2.ev; c.days[d] = { ...day, inst: { ...day.inst, [mt.id]: r2 } }; } else c.days[d] = day; });
+        if (r && r.ev != null) { const r2 = { ...r }; delete r2.ev; c.days[d] = { ...day, inst: { ...day.inst, [mt.id]: r2 } }; } else c.days[d] = day; });
     }
     return c;
   }
