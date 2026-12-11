@@ -77,8 +77,9 @@ export function computePayables(purchases: Purchase[], txs: Transaction[], setti
     const isFee = t.major === "가맹수수료";
     if (t.major && t.major !== "매출원가" && !isFee) continue; // 배달대행비 등은 재료 대금이 아니다
     const payee = squashPayee(t.payee);
-    // 10/28 명세서 잔액 189,400원과 대조한 11/10 이체. 이전 이체는 별도 증빙이 필요하다.
-    const verifiedCocaPayment = t.date === "2026-11-10" && t.out === 189_400 && payee.endsWith("_코카");
+    // "강상구_코카" 송금은 코카콜라음료 대금. 10/28 명세서 잔액 189,400원과 대조한 11/10 이체부터 센다
+    // (10/9 이체는 시작일 전 9월분). 12/10 143,900원 = 11월 영수증 4장, 12/9 명세서 외상잔고 228,500원과 맞음.
+    const verifiedCocaPayment = t.date >= "2026-11-10" && payee.endsWith("_코카");
     const key = keys.find((k) => verifiedCocaPayment ? k === "코카콜라음료" : payee.includes(k) || (payee.length >= 3 && k.includes(payee)));
     if (!key || !inWindow(t.date, key)) continue;
     if (!isFee) {

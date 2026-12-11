@@ -71,4 +71,10 @@ describe("미지급금", () => {
     const r = computePayables([pu("c", "2026-10-07", "코카콜라음료", 44_400)], [], setting({ statements: { [k]: { amount: 44_400, date: "2026-10-25" } } }));
     expect(r.rows[0]).toMatchObject({ vatUnknown: 1, statement: { amount: 44_400 } });
   });
+  it("강상구_코카 송금은 11/10부터 코카콜라음료 대금으로 센다", () => {
+    const ps = [pu("a", "2026-11-04", "코카콜라음료", 143_900), pu("b", "2026-12-09", "코카콜라음료", 62_400)];
+    const txs = [tx("2026-10-09", "NH콕송금 강상구_코카", 210_500), tx("2026-12-10", "NH콕송금 강상구_코카", 143_900)];
+    const r = computePayables(ps, txs, setting());
+    expect(r.rows.map((x) => [x.paid, x.due])).toEqual([[143_900, 62_400]]);
+  });
 });
