@@ -4607,38 +4607,123 @@ const App = (() => {
     if (p === '90') return { from: shift(t, -89), to: t };
     return { from: S.ui.sfrom || shift(t, -29), to: S.ui.sto || t };
   }
+  /* 매출 분석 (사장님만) — 2026-12-16 사장님 요청: 홀·배달을 나눠 보고, 주별 합산과 일자별 상세를 이 화면에서 바로 */
+  const weekMon = (k) => shift(k, -((new Date(k + 'T00:00:00').getDay() + 6) % 7));   // 그 날이 속한 주의 월요일 (한 주 = 월~일)
+  /* 여러 날 매출을 채널별로 더한다. 객단가는 매출과 팀수(건수)를 둘 다 넣은 날만 — 한쪽만 넣은 날이 섞이면 숫자가 틀어진다 */
+  function salesSum(recs) {
+    const o = { n: recs.length, tot: 0, store: 0, deliv: 0, take: 0, teams: 0, dn: 0, tS: 0, tN: 0, dS: 0, dN: 0, kg: 0, noSplit: 0 };
+    recs.forEach(({ r }) => {
+      o.tot += salesTotal(r); o.kg += salesKg(r);
+      o.store += Number(r.store) || 0; o.deliv += Number(r.deliv) || 0; o.take += Number(r.take) || 0;
+      o.teams += Number(r.ordersS) || 0; o.dn += Number(r.ordersD) || 0;
+      if (Number(r.ordersS) > 0 && r.store != null) { o.tS += Number(r.store) || 0; o.tN += Number(r.ordersS); }
+      if (Number(r.ordersD) > 0 && r.deliv != null) { o.dS += Number(r.deliv) || 0; o.dN += Number(r.ordersD); }
+      if (r.store == null && r.deliv == null && r.take == null) o.noSplit++;
+    });
+    o.perTeam = o.tN ? Math.round(o.tS / o.tN) : null; o.perDeliv = o.dN ? Math.round(o.dS / o.dN) : null;
+    return o;
+  }
+  const manWon = (v) => (v >= 1e8 ? `${Math.round(v / 1e7) / 10}억` : `${Math.round(v / 1e4).toLocaleString('ko-KR')}만`);
+  const CH_F = [['store', '홀', 's'], ['deliv', '배달', 'd'], ['take', '포장', 'p']];
+  /* 일별 막대 — 홀·배달·포장을 쌓고, 막대를 누르면 그날 상세(빈 날은 입력 창) */
+  function salesChart(all, sch) {
+    const parts = (r) => { const v = CH_F.map(([f]) => Number(r[f]) || 0), rest = Math.max(0, salesTotal(r) - v[0] - v[1] - v[2]);
+      return [...CH_F.map(([f, n, c], i) => ({ f, n, c, v: v[i] })), { f: 'etc', n: '구분 없음', c: 'n', v: rest }].filter((x) => x.v > 0 && (sch === 'all' || x.f === sch)); };
+    const days = all.map((k) => { const r = salesOf(k), ok = r && !r.hidden; const ps = ok ? parts(r) : []; return { k, r: ok ? r : null, ps, v: ps.reduce((x, q) => x + q.v, 0) }; });
+    const mx = Math.max(...days.map((x) => x.v), 0);
+    if (!mx) return `<div class="notice"><b>이 기간에는 ${esc((CH_F.find(([f]) => f === sch) || [])[1] || '')} 매출이 없습니다.</b></div>`;
+    const p10 = Math.pow(10, Math.floor(Math.log10(mx))), step = [0.2, 0.25, 0.5, 1, 2, 2.5, 5].map((x) => x * p10).filter((x) => Math.ceil(mx / x) <= 5 && Math.ceil(mx / x) >= 3).sort((x, y) => Math.ceil(mx / x) * x - Math.ceil(mx / y) * y || y - x)[0];   // 눈금 3~5개, 위 여백이 가장 작은 간격
+    const top = Math.ceil(mx / step) * step, ticks = []; for (let t = step; t <= top + 1; t += step) ticks.push(t);
+    const every = all.length <= 16, hasMon = (i) => days.slice(i + 1, i + 4).some((x) => weekMon(x.k) === x.k);
+    const etc = days.some((x) => x.ps.some((q) => q.c === 'n'));
+    const legend = sch === 'all' ? `<div class="dcLeg">${CH_F.filter(([f]) => days.some((x) => x.ps.some((q) => q.f === f))).map(([, n, c]) => `<span><i class="${c}"></i>${n}</span>`).join('')}${etc ? '<span><i class="n"></i>구분 없음</span>' : ''}</div>` : '';
+    return `${legend}<div class="dcWrap"><div class="dcPlot" style="min-width:${all.length > 100 ? all.length * 6 + 'px' : '0'}">
+      <div class="dcGrid">${ticks.map((t) => `<span style="bottom:${t / top * 100}%"><b>${manWon(t)}</b></span>`).join('')}</div>
+      <div class="dcCols">${days.map((x, i) => {
+        const d = new Date(x.k + 'T00:00:00'), nm = `${Number(x.k.slice(5, 7))}/${Number(x.k.slice(8))}(${WD[d.getDay()]})`, mon = weekMon(x.k) === x.k;
+        const lb = every ? String(Number(x.k.slice(8))) : mon || (i === 0 && !hasMon(0)) ? `${Number(x.k.slice(5, 7))}/${Number(x.k.slice(8))}` : '';
+        const tip = x.r ? [nm, ...(sch === 'all' ? [`총매출|${fmtWon(salesTotal(x.r))}`] : []), ...x.ps.map((q) => `${q.n}|${fmtWon(q.v)}|${q.c}`)].join('\n') : `${nm}\n미입력|눌러서 입력`;
+        return `<button type="button" class="dcCol${x.r ? '' : ' none'}" data-act="${x.r ? 'salesDay' : 'salesEdit'}" data-k="${x.k}" data-tip="${esc(tip)}" aria-label="${esc(tip.replace(/\|[sdpn](?=\n|$)/g, '').replace(/\|/g, ' ').replace(/\n/g, ', '))}">
+          <span class="dcBar"><span class="dcStack" style="height:${x.v / top * 100}%">${x.ps.map((q) => `<i class="${q.c}" style="flex:${q.v} 0 0"></i>`).join('')}</span></span><span class="dcX">${lb}</span></button>`; }).join('')}</div></div></div>`;
+  }
+  /* 막대 말풍선 — 마우스를 올리거나 키보드로 옮기면 그날 금액. 손가락은 바로 눌러 상세를 연다 */
+  (() => {
+    let tip = null; const hide = () => { if (tip) tip.hidden = true; };
+    const show = (el) => {
+      if (!tip) { tip = document.createElement('div'); tip.className = 'dcTip'; tip.setAttribute('role', 'presentation'); document.body.appendChild(tip); }
+      const [head, ...rows] = (el.dataset.tip || '').split('\n'); tip.textContent = '';
+      const hd = document.createElement('div'); hd.className = 'h'; hd.textContent = head; tip.appendChild(hd);
+      rows.forEach((x) => { const [n, v, c] = x.split('|'), r = document.createElement('div'); r.className = 'r'; const k = document.createElement('i'); if (c) k.className = c; const l = document.createElement('span'); l.textContent = n; const b = document.createElement('b'); b.textContent = v || ''; r.append(k, l, b); tip.appendChild(r); });
+      tip.hidden = false; const q = el.getBoundingClientRect(), w = tip.offsetWidth, t = tip.offsetHeight;
+      tip.style.left = `${Math.max(8, Math.min(window.innerWidth - w - 8, q.left + q.width / 2 - w / 2))}px`; tip.style.top = `${q.top - t - 6 > 8 ? q.top - t - 6 : q.top + 24}px`;
+    };
+    const col = (e) => (e.target.closest ? e.target.closest('.dcCol') : null);
+    document.addEventListener('pointerover', (e) => { if (e.pointerType === 'touch') return; const c = col(e); if (c) show(c); else hide(); });
+    document.addEventListener('focusin', (e) => { const c = col(e); if (c && c.matches(':focus-visible')) show(c); else hide(); });
+    ['click', 'scroll', 'keydown'].forEach((ev) => document.addEventListener(ev, hide, true));
+  })();
   function vSalesStat() {
-    const { from, to } = statRange(), p = S.ui.sper || 'month';
+    const { from, to } = statRange(), p = S.ui.sper || 'month', sch = ['store', 'deliv', 'take'].includes(S.ui.sch) ? S.ui.sch : 'all';
     const all = []; for (let k = from; k <= to && all.length < 400; k = shift(k, 1)) all.push(k);
-    const recs = all.map((k) => ({ k, r: salesOf(k) })).filter((x) => x.r);
-    const tot = recs.reduce((a, x) => a + salesTotal(x.r), 0);
-    const ordDays = recs.filter((x) => x.r.orders);
-    const orders = ordDays.reduce((a, x) => a + Number(x.r.orders), 0), ordSales = ordDays.reduce((a, x) => a + salesTotal(x.r), 0);
-    const kg = recs.reduce((a, x) => a + salesKg(x.r), 0);
+    const recs = all.map((k) => ({ k, r: salesOf(k) })).filter((x) => x.r && !x.r.hidden);
+    const T = salesSum(recs), tot = T.tot, kg = T.kg;
     const chip = (v, n) => `<button class="fl${p === v ? ' on' : ''}" data-act="sper" data-p="${v}">${n}</button>`;
     let h = `<div class="hd"><div><h2>매출 분석</h2><div class="sub">${from} ~ ${to} · 입력한 ${recs.length}일 기준</div></div></div>
       <div class="filters">${chip('month', '이번 달')}${chip('prev', '지난 달')}${chip('90', '최근 90일')}${chip('custom', '직접 지정')}</div>
       ${p === 'custom' ? `<div class="setrow"><span>기간</span><input type="date" class="num wide" data-act="sfrom" value="${from}" max="${dateKey()}"> <span>~</span> <input type="date" class="num wide" data-act="sto" value="${to}" max="${dateKey()}" style="margin-left:0"></div>` : ''}`;
     if (!recs.length) return h + `<div class="notice"><b>이 기간에 입력한 매출이 없습니다.</b><div class="hint">회계 › 매출 입력에서 채우거나 CSV를 가져오세요. <button class="btn sm" data-act="view" data-v="salesIn">매출 입력 열기</button></div></div>`;
+    const pc = (v) => (tot ? `${Math.round(v / tot * 100)}%` : '');
+    const ordD = recs.filter((x) => Number(x.r.orders) > 0), ordN = ordD.reduce((a, x) => a + Number(x.r.orders), 0), ordS = ordD.reduce((a, x) => a + salesTotal(x.r), 0);   // 홀·배달을 안 나눈 옛 자료(CSV)용
+    const num = (v, u) => (v ? `${v.toLocaleString('ko-KR')}${u}` : '–');
+    const won = (v) => (v == null ? '–' : fmtWon(v));
+    const card = (l, v, sub, c) => `<div class="card"><div class="cl">${c ? `<i class="chDot ${c}"></i>` : ''}${l}</div><div class="cv sm2">${v}</div>${sub ? `<div class="cs">${sub}</div>` : ''}</div>`;
     h += `<div class="cards m4">
-      <div class="card"><div class="cl">총매출</div><div class="cv sm2">${fmtWon(tot)}</div></div>
-      <div class="card"><div class="cl">일평균</div><div class="cv sm2">${fmtWon(Math.round(tot / recs.length))}</div><div class="cs">입력한 날 기준</div></div>
-      <div class="card"><div class="cl">객단가</div><div class="cv sm2">${orders ? fmtWon(Math.round(ordSales / orders)) : '–'}</div><div class="cs">${orders ? `주문 ${orders.toLocaleString('ko-KR')}건` : '총주문 미입력'}</div></div>
-      <div class="card"><div class="cl">총 kg</div><div class="cv sm2">${fmtKg(kg) || '–'}</div>${recs.some((x) => hasKgSplit(x.r)) ? `<div class="cs">매장 ${fmtKg(recs.reduce((a, x) => a + kgCh(x.r, 'S'), 0)) || '0kg'} · 배달 ${fmtKg(recs.reduce((a, x) => a + kgCh(x.r, 'D'), 0)) || '0kg'}</div>` : ''}</div></div>`;
-    const mx = Math.max(...recs.map((x) => salesTotal(x.r)), 1);
-    h += `<div class="hd sub2"><h3>일별 매출</h3></div><div class="spark sales">${all.map((k) => {
-      const r = salesOf(k), v = r ? salesTotal(r) : 0, d = new Date(k + 'T00:00:00');
-      return `<span class="sb${r ? '' : ' none'}" title="${k} ${WD[d.getDay()]} · ${r ? fmtWon(v) : '미입력'}"><i style="height:${r ? Math.max(2, v / mx * 100) : 0}%"></i></span>`;
-    }).join('')}</div>
-      <p class="hint">최대 ${fmtWon(mx)}. 막대에 마우스를 올리면 날짜와 금액이 보입니다. 빈 자리는 미입력.</p>`;
-    const wd = WD.map(() => ({ s: 0, n: 0 }));
-    recs.forEach((x) => { const i = new Date(x.k + 'T00:00:00').getDay(); wd[i].s += salesTotal(x.r); wd[i].n++; });
-    const wAvg = wd.map((w) => (w.n ? w.s / w.n : 0)), wmx = Math.max(...wAvg, 1);
-    h += `<div class="hd sub2"><h3>요일별 평균</h3></div><div class="loads">${[1, 2, 3, 4, 5, 6, 0].map((i) => `<div class="lrow"><span class="ln">${WD[i]}</span><span class="lbar"><i style="width:${wAvg[i] / wmx * 100}%"></i></span><span class="lv">${wd[i].n ? fmtWon(Math.round(wAvg[i])) + ` <small>(${wd[i].n}일)</small>` : '–'}</span></div>`).join('')}</div>`;
-    const ch = { store: 0, deliv: 0, take: 0 };
-    recs.forEach((x) => { ch.store += Number(x.r.store) || 0; ch.deliv += Number(x.r.deliv) || 0; ch.take += Number(x.r.take) || 0; });
-    const chSum = ch.store + ch.deliv + ch.take;
-    if (chSum) h += `<div class="hd sub2"><h3>매장 · 배달 · 포장 비중</h3></div><div class="loads">${[['매장', ch.store], ['배달', ch.deliv], ['포장', ch.take]].map(([n, v]) => `<div class="lrow"><span class="ln">${n}</span><span class="lbar"><i style="width:${v / chSum * 100}%"></i></span><span class="lv">${Math.round(v / chSum * 100)}% <small>${fmtWon(v)}</small></span></div>`).join('')}</div>`;
+      ${card('총매출', fmtWon(tot), `입력한 ${T.n}일 합계`)}
+      ${card('홀 매출', fmtWon(T.store), `총매출의 ${pc(T.store)}${T.teams ? ` · ${num(T.teams, '팀')}` : ''}`, 's')}
+      ${card('배달 매출', fmtWon(T.deliv), `총매출의 ${pc(T.deliv)}${T.dn ? ` · ${num(T.dn, '건')}` : ''}`, 'd')}
+      ${card('포장 매출', fmtWon(T.take), `총매출의 ${pc(T.take)}`, 'p')}</div>
+    <div class="cards m4">
+      ${card('일평균', fmtWon(Math.round(tot / T.n)), `홀 ${fmtWon(Math.round(T.store / T.n))} · 배달 ${fmtWon(Math.round(T.deliv / T.n))}`)}
+      ${T.tN || !ordN ? card('홀 팀당 객단가', won(T.perTeam), T.tN ? `홀 매출 ÷ ${num(T.tN, '팀')}` : '홀 팀수를 넣으면 계산') : card('객단가 (총주문 기준)', fmtWon(Math.round(ordS / ordN)), `주문 ${num(ordN, '건')} · 홀 팀수는 미입력`)}
+      ${card('배달 건당 객단가', won(T.perDeliv), T.dN ? `배달 매출 ÷ ${num(T.dN, '건')}` : '배달 건수를 넣으면 계산')}
+      ${card('총 kg', fmtKg(kg) || '–', recs.some((x) => hasKgSplit(x.r)) ? `홀 ${fmtKg(recs.reduce((a, x) => a + kgCh(x.r, 'S'), 0)) || '0kg'} · 배달 ${fmtKg(recs.reduce((a, x) => a + kgCh(x.r, 'D'), 0)) || '0kg'}` : '')}</div>`;
+    if (T.noSplit) h += `<div class="notice"><b>${T.noSplit}일은 총매출만 입력돼 있어 홀·배달 합계에는 빠져 있습니다.</b><div class="hint keep">아래 일자별 표에서 홀·배달이 "–"인 날을 눌러 나눠 적으면 맞춰집니다.</div></div>`;
+    /* 일별 그래프 */
+    h += `<div class="hd sub2"><h3>일별 매출</h3><span class="hint keep" style="margin:0">막대를 누르면 그날 상세</span></div>
+      <div class="filters dcPick">${[['all', '전체'], ['store', '홀'], ['deliv', '배달'], ['take', '포장']].map(([v, n]) => `<button class="fl${sch === v ? ' on' : ''}" data-act="sch" data-c="${v}">${n}</button>`).join('')}</div>
+      ${salesChart(all, sch)}`;
+    /* 주별 합산 (월~일) */
+    const wk = new Map(); recs.forEach((x) => { const m = weekMon(x.k); if (!wk.has(m)) wk.set(m, []); wk.get(m).push(x); });
+    const md = (k) => `${Number(k.slice(5, 7))}/${Number(k.slice(8))}`;
+    const moneyTd = (v, has) => `<td class="r">${has ? fmtWon(v) : '<span class="dim">–</span>'}</td>`;
+    const any = (xs, f) => xs.some((x) => x.r[f] != null);
+    const grpTds = (g, xs) => `<td class="r"><b>${fmtWon(g.tot)}</b></td>${moneyTd(g.store, any(xs, 'store'))}${moneyTd(g.deliv, any(xs, 'deliv'))}${moneyTd(g.take, any(xs, 'take'))}<td class="r">${num(g.teams, '팀')}</td><td class="r">${won(g.perTeam)}</td><td class="r">${num(g.dn, '건')}</td><td class="r">${won(g.perDeliv)}</td>`;
+    h += `<div class="hd sub2"><h3>주별 합산 매출</h3><span class="hint keep" style="margin:0">한 주는 월~일 · 줄을 누르면 그 주만 보기</span></div>
+      <div class="tkLogWrap"><table class="tkLog stat"><thead><tr><th>주</th><th class="r">총매출</th><th class="r">홀 매출</th><th class="r">배달 매출</th><th class="r">포장</th><th class="r">홀 팀수</th><th class="r">팀당 객단가</th><th class="r">배달 건수</th><th class="r">건당 객단가</th><th class="r">지난주 대비</th></tr></thead><tbody>
+      ${[...wk.keys()].sort().reverse().map((m) => {
+        const xs = wk.get(m), g = salesSum(xs), f = m < from ? from : m, sun = shift(m, 6), t = sun > to ? to : sun;
+        const span = Math.round((new Date(t + 'T00:00:00') - new Date(f + 'T00:00:00')) / 864e5) + 1;
+        const pr = xs.filter((x) => { const q = salesOf(shift(x.k, -7)); return q && !q.hidden && salesTotal(q) > 0; });   // 같은 요일끼리만 — 덜 끝난 주도 공평하게
+        const base = pr.reduce((a, x) => a + salesTotal(salesOf(shift(x.k, -7))), 0), now = pr.reduce((a, x) => a + salesTotal(x.r), 0), df = base ? Math.round((now - base) / base * 100) : null;
+        return `<tr class="rowbtn" data-act="statWeek" data-f="${f}" data-t="${t}"><td>${md(f)}${f === t ? '' : ` ~ ${md(t)}`}<small>${g.n === span ? `${span}일` : `${span}일 중 ${g.n}일 입력`}</small></td>${grpTds(g, xs)}<td class="r">${df == null ? '<span class="dim">–</span>' : `${df > 0 ? '▲ +' : df < 0 ? '▼ ' : ''}${df}%${pr.length < g.n ? `<small>${pr.length}일 비교</small>` : ''}`}</td></tr>`; }).join('')}
+      </tbody><tfoot><tr><td>합계</td>${grpTds(T, recs)}<td></td></tr></tfoot></table></div>
+      <p class="hint keep">기간의 첫 주와 마지막 주는 기간 안에 든 날만 더합니다. "지난주 대비"는 지난주의 같은 요일끼리 비교한 값입니다.</p>`;
+    /* 일자별 상세 */
+    const dayRow = (k) => {
+      const r0 = salesOf(k), r = r0 && !r0.hidden ? r0 : null, d = new Date(k + 'T00:00:00'), lb = `${md(k)} ${WD[d.getDay()]}`;
+      if (!r) return `<tr class="rowbtn empty" data-act="salesEdit" data-k="${k}"><td>${lb}</td><td colspan="10" style="text-align:left"><span class="chip missed">미입력</span> 눌러서 입력</td></tr>`;
+      const xs = [{ r }];
+      return `<tr class="rowbtn" data-act="salesDay" data-k="${k}"><td>${lb}</td>${grpTds(salesSum(xs), xs)}<td class="r">${fmtKg(salesKg(r)) || '–'}</td><td>${esc(r.by || '')}</td></tr>`;
+    };
+    const dayTbl = (ks) => `<div class="tkLogWrap"><table class="tkLog stat"><thead><tr><th>날짜</th><th class="r">총매출</th><th class="r">홀 매출</th><th class="r">배달 매출</th><th class="r">포장</th><th class="r">홀 팀수</th><th class="r">팀당 객단가</th><th class="r">배달 건수</th><th class="r">건당 객단가</th><th class="r">총 kg</th><th>입력자</th></tr></thead><tbody>${ks.map(dayRow).join('')}</tbody></table></div>`;
+    const desc = all.slice().reverse();
+    h += `<div class="hd sub2"><h3>일자별 매출</h3><span class="hint keep" style="margin:0">줄을 누르면 kg · 결제 수단 · 쿠폰까지 그날 상세</span></div>${dayTbl(desc.slice(0, 31))}
+      ${desc.length > 31 ? `<details class="dcMore"><summary>이전 ${desc.length - 31}일 더 보기</summary>${dayTbl(desc.slice(31))}</details>` : ''}`;
+    /* 요일별 평균 — 홀·배달·포장을 쌓아서 */
+    const wd = WD.map(() => []); recs.forEach((x) => wd[new Date(x.k + 'T00:00:00').getDay()].push(x));
+    const wG = wd.map((xs) => salesSum(xs)), wAvg = wG.map((g) => (g.n ? g.tot / g.n : 0)), wmx = Math.max(...wAvg, 1);
+    h += `<div class="hd sub2"><h3>요일별 평균</h3><span class="hint keep" style="margin:0"><i class="legS"></i> 홀 <i class="legD"></i> 배달 <i class="legP"></i> 포장</span></div><div class="loads wdays">${[1, 2, 3, 4, 5, 6, 0].map((i) => { const g = wG[i], w = (v) => v / (g.n || 1) / wmx * 100, rest = Math.max(0, g.tot - g.store - g.deliv - g.take);
+      return `<div class="lrow"><span class="ln">${WD[i]}</span><span class="lbar stack"><i class="s" style="width:${w(g.store)}%"></i><i class="d" style="width:${w(g.deliv)}%"></i><i class="p" style="width:${w(g.take)}%"></i><i class="n2" style="width:${w(rest)}%"></i></span><span class="lv">${g.n ? `<b>${fmtWon(Math.round(wAvg[i]))}</b><small>홀 ${fmtWon(Math.round(g.store / g.n))} · 배달 ${fmtWon(Math.round(g.deliv / g.n))} · ${g.n}일</small>` : '–'}</span></div>`; }).join('')}</div>`;
     const sp = { '대게': 0, '킹크랩': 0, '랍스터': 0 };
     recs.forEach((x) => { sp['대게'] += Number(x.r.crab) || 0; sp['킹크랩'] += Number(x.r.king) || 0; sp['랍스터'] += Number(x.r.lob) || 0; });
     const spmx = Math.max(...Object.values(sp), 1);
@@ -4646,12 +4731,12 @@ const App = (() => {
       const split = recs.some((x) => hasKgSplit(x.r));
       const chS = {}, chD = {}, chP = {};
       KG_SP.forEach(([k, n]) => { chS[n] = recs.reduce((a, x) => a + (Number(x.r[k + 'S']) || 0), 0); chD[n] = recs.reduce((a, x) => a + (Number(x.r[k + 'D']) || 0), 0); chP[n] = recs.reduce((a, x) => a + (Number(x.r[k + 'P']) || 0), 0); });
-      h += `<div class="hd sub2"><h3>품종별 kg${split ? ' — 매장 · 배달 · 포장' : ''}</h3>${split ? '<span class="hint" style="margin:0"><i class="legS"></i> 매장 <i class="legD"></i> 배달 <i class="legP"></i> 포장 <i class="legN"></i> 구분 없음</span>' : ''}</div><div class="loads">${Object.entries(sp).map(([n, v]) => {
+      h += `<div class="hd sub2"><h3>품종별 kg${split ? ' — 홀 · 배달 · 포장' : ''}</h3>${split ? '<span class="hint" style="margin:0"><i class="legS"></i> 홀 <i class="legD"></i> 배달 <i class="legP"></i> 포장 <i class="legN"></i> 구분 없음</span>' : ''}</div><div class="loads wrapv">${Object.entries(sp).map(([n, v]) => {
         const s = chS[n], d = chD[n], pp = chP[n], rest = Math.max(0, v - s - d - pp);
-        return `<div class="lrow"><span class="ln">${n}</span><span class="lbar stack">${split ? `<i class="s" style="width:${s / spmx * 100}%"></i><i class="d" style="width:${d / spmx * 100}%"></i><i class="p" style="width:${pp / spmx * 100}%"></i><i class="n" style="width:${rest / spmx * 100}%"></i>` : `<i style="width:${v / spmx * 100}%"></i>`}</span><span class="lv">${fmtKg(v)}${split ? `<small class="dim"> (매장 ${fmtKg(s) || '0kg'} · 배달 ${fmtKg(d) || '0kg'}${pp ? ` · 포장 ${fmtKg(pp)}` : ''})</small>` : ''}</span></div>`; }).join('')}</div>`;
+        return `<div class="lrow"><span class="ln">${n}</span><span class="lbar stack">${split ? `<i class="s" style="width:${s / spmx * 100}%"></i><i class="d" style="width:${d / spmx * 100}%"></i><i class="p" style="width:${pp / spmx * 100}%"></i><i class="n" style="width:${rest / spmx * 100}%"></i>` : `<i style="width:${v / spmx * 100}%"></i>`}</span><span class="lv">${fmtKg(v)}${split ? `<small class="dim"> (홀 ${fmtKg(s) || '0kg'} · 배달 ${fmtKg(d) || '0kg'}${pp ? ` · 포장 ${fmtKg(pp)}` : ''})</small>` : ''}</span></div>`; }).join('')}</div>`;
       if (split) {
         const tS = kgCh({ crabS: chS['대게'], kingS: chS['킹크랩'], lobS: chS['랍스터'] }, 'S'), tD = kgCh({ crabD: chD['대게'], kingD: chD['킹크랩'], lobD: chD['랍스터'] }, 'D'), tP = kgCh({ crabP: chP['대게'], kingP: chP['킹크랩'], lobP: chP['랍스터'] }, 'P'), tt = tS + tD + tP;
-        h += `<div class="hd sub2"><h3>채널별 kg</h3></div><div class="tkLogWrap"><table class="tkLog cList"><thead><tr><th></th><th class="r">매장</th><th class="r">배달</th><th class="r">포장</th><th class="r">합계</th><th class="r">배달 비중</th></tr></thead><tbody>
+        h += `<div class="hd sub2"><h3>채널별 kg</h3></div><div class="tkLogWrap"><table class="tkLog cList"><thead><tr><th></th><th class="r">홀</th><th class="r">배달</th><th class="r">포장</th><th class="r">합계</th><th class="r">배달 비중</th></tr></thead><tbody>
           ${KG_SP.map(([k, n]) => { const s = chS[n], d = chD[n], pp = chP[n], all = s + d + pp; return `<tr><td><b>${n}</b></td><td class="r">${fmtKg(s) || '–'}</td><td class="r">${fmtKg(d) || '–'}</td><td class="r">${fmtKg(pp) || '–'}</td><td class="r"><b>${fmtKg(all) || '–'}</b></td><td class="r">${all ? Math.round(d / all * 100) + '%' : '–'}</td></tr>`; }).join('')}
           <tr><td><b>전체</b></td><td class="r">${fmtKg(tS) || '–'}</td><td class="r">${fmtKg(tD) || '–'}</td><td class="r">${fmtKg(tP) || '–'}</td><td class="r"><b>${fmtKg(tt) || '–'}</b></td><td class="r">${tt ? Math.round(tD / tt * 100) + '%' : '–'}</td></tr></tbody></table></div>`;
       }
@@ -6502,6 +6587,8 @@ const App = (() => {
         case 'salesCsv': salesCsvImport(); break;
         case 'salesExport': salesCsvExport(b.dataset.m); break;
         case 'sper': S.ui.sper = b.dataset.p; save(); render(); break;
+        case 'sch': S.ui.sch = b.dataset.c; save(); render(); break;
+        case 'statWeek': S.ui.sper = 'custom'; S.ui.sfrom = b.dataset.f; S.ui.sto = b.dataset.t; save(); render(); window.scrollTo(0, 0); break;
         case 'fixedAdd': fixedForm(null); break;
         case 'fixedEdit': fixedForm(fixedList().find((f) => f.id === id)); break;
         case 'fixedDel': {
