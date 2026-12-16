@@ -4388,6 +4388,7 @@ const App = (() => {
     const d = S.days[k]; const r = mt && d && d.inst && d.inst[mt.id];
     if (r && r.s === 'done') r.ev = salesTotal(S.sales[k]);
   }
+  const clearDayEv = (k) => { const mt = S.templates.find((t) => t.ev === 'money'), d = S.days[k], r = mt && d && d.inst && d.inst[mt.id]; if (r && r.ev != null) r.ev = null; };
   function salesForm(k) {
     const mode = k ? salesMode(k) : 'none';
     if (mode === 'lock') { banner('이 날 매출은 사장님만 볼 수 있습니다', '지난 날짜에 이미 입력된 매출은 사장님만 고칠 수 있습니다. 고칠 것이 있으면 사장님께 말씀해 주세요.'); return; }
@@ -4406,7 +4407,7 @@ const App = (() => {
         if (salesMode(d) === 'lock') { alert(`${kdate(d)} 매출은 이미 입력돼 있습니다. 지난 날짜를 고치는 것은 사장님만 할 수 있습니다.`); return false; }
         if (!confirm(staffView() ? `${kdate(d)} 매출이 이미 입력돼 있습니다.\n지금 적은 내용으로 바꿀까요? (이전 내용은 지워집니다)` : `${kdate(d)} 매출이 이미 있습니다. 덮어쓸까요?`)) return false;
       }
-      if (cur && d !== k) delete S.sales[k];
+      if (cur && d !== k) { delete S.sales[k]; clearDayEv(k); }
       saveSales(d, vals, 'input');
       S.ui.smonth = d.slice(0, 7);
       save(); render();
@@ -4600,11 +4601,28 @@ const App = (() => {
   }
 
   /* ── 매출 분석 ── */
+  /* 그날 매출 — 매출 입력이 우선, 없으면 예전에 마감 루틴 완료 창에 적은 금액(총액만 있음)으로 보충. 손익의 월 매출(monthSales)과 같은 규칙 */
+  function statRec(k) {
+    const r = salesOf(k); if (r) return r.hidden ? null : r;
+    const mt = S.templates.find((t) => t.ev === 'money'), d = S.days[k], q = mt && d && d.inst && d.inst[mt.id];
+    return q && q.s === 'done' && Number(q.ev) > 0 ? { total: Number(q.ev), by: q.by || '', evOnly: true } : null;
+  }
+  const statDates = () => [...new Set([...salesDates(), ...Object.keys(S.days || {})])].filter((k) => /^\d{4}-\d{2}-\d{2}$/.test(k) && k <= dateKey() && statRec(k)).sort();
+  /* 첫 기록이 있는 달 ~ 이번 달 (중간에 빈 달도 포함) */
+  function statMonths() {
+    const ks = statDates(), out = []; if (!ks.length) return [curMonth()];
+    for (let m = ks[0].slice(0, 7); m <= curMonth() && out.length < 240; m = monthShiftKey(m, 1)) out.push(m);
+    return out;
+  }
+  const statMonthOf = () => { const p = S.ui.sper || 'month', m = curMonth(); return p === 'prev' ? monthShiftKey(m, -1) : p === 'ym' && /^\d{4}-\d{2}$/.test(S.ui.smo || '') && S.ui.smo <= m ? S.ui.smo : m; };
+  function statGoMonth(m) { if (!/^\d{4}-\d{2}$/.test(m || '') || m > curMonth()) return; S.ui.sper = m === curMonth() ? 'month' : m === monthShiftKey(curMonth(), -1) ? 'prev' : 'ym'; S.ui.smo = m; save(); render(); window.scrollTo(0, 0); }
   function statRange() {
     const p = S.ui.sper || 'month', t = dateKey(), m = curMonth();
     if (p === 'month') return { from: m + '-01', to: t };
     if (p === 'prev') { const ds = monthDates(monthShiftKey(m, -1)); return { from: ds[0], to: ds[ds.length - 1] }; }
     if (p === '90') return { from: shift(t, -89), to: t };
+    if (p === 'ym') { const q = statMonthOf(), ds = monthDates(q); return { from: ds[0], to: q === m ? t : ds[ds.length - 1] }; }
+    if (p === 'all') { const ks = statDates(); return { from: ks.length ? ks[0].slice(0, 7) + '-01' : m + '-01', to: t }; }
     return { from: S.ui.sfrom || shift(t, -29), to: S.ui.sto || t };
   }
   /* 매출 분석 (사장님만) — 2026-12-16 사장님 요청: 홀·배달을 나눠 보고, 주별 합산과 일자별 상세를 이 화면에서 바로 */
@@ -4625,26 +4643,61 @@ const App = (() => {
   }
   const manWon = (v) => (v >= 1e8 ? `${Math.round(v / 1e7) / 10}억` : `${Math.round(v / 1e4).toLocaleString('ko-KR')}만`);
   const CH_F = [['store', '홀', 's'], ['deliv', '배달', 'd'], ['take', '포장', 'p']];
-  /* 일별 막대 — 홀·배달·포장을 쌓고, 막대를 누르면 그날 상세(빈 날은 입력 창) */
-  function salesChart(all, sch) {
+  /* 쌓은 막대 그래프 (일별·월별 공용) — cols: [{ rec(없으면 빈 칸), nm(말풍선 제목), lb(아래 글자), act, k, sub }] */
+  function salesBars(cols, sch, minW) {
     const parts = (r) => { const v = CH_F.map(([f]) => Number(r[f]) || 0), rest = Math.max(0, salesTotal(r) - v[0] - v[1] - v[2]);
       return [...CH_F.map(([f, n, c], i) => ({ f, n, c, v: v[i] })), { f: 'etc', n: '구분 없음', c: 'n', v: rest }].filter((x) => x.v > 0 && (sch === 'all' || x.f === sch)); };
-    const days = all.map((k) => { const r = salesOf(k), ok = r && !r.hidden; const ps = ok ? parts(r) : []; return { k, r: ok ? r : null, ps, v: ps.reduce((x, q) => x + q.v, 0) }; });
-    const mx = Math.max(...days.map((x) => x.v), 0);
+    const bars = cols.map((x) => { const ps = x.rec ? parts(x.rec) : []; return { ...x, ps, v: ps.reduce((a, q) => a + q.v, 0) }; });
+    const mx = Math.max(...bars.map((x) => x.v), 0);
     if (!mx) return `<div class="notice"><b>이 기간에는 ${esc((CH_F.find(([f]) => f === sch) || [])[1] || '')} 매출이 없습니다.</b></div>`;
     const p10 = Math.pow(10, Math.floor(Math.log10(mx))), step = [0.2, 0.25, 0.5, 1, 2, 2.5, 5].map((x) => x * p10).filter((x) => Math.ceil(mx / x) <= 5 && Math.ceil(mx / x) >= 3).sort((x, y) => Math.ceil(mx / x) * x - Math.ceil(mx / y) * y || y - x)[0];   // 눈금 3~5개, 위 여백이 가장 작은 간격
     const top = Math.ceil(mx / step) * step, ticks = []; for (let t = step; t <= top + 1; t += step) ticks.push(t);
-    const every = all.length <= 16, hasMon = (i) => days.slice(i + 1, i + 4).some((x) => weekMon(x.k) === x.k);
-    const etc = days.some((x) => x.ps.some((q) => q.c === 'n'));
-    const legend = sch === 'all' ? `<div class="dcLeg">${CH_F.filter(([f]) => days.some((x) => x.ps.some((q) => q.f === f))).map(([, n, c]) => `<span><i class="${c}"></i>${n}</span>`).join('')}${etc ? '<span><i class="n"></i>구분 없음</span>' : ''}</div>` : '';
-    return `${legend}<div class="dcWrap"><div class="dcPlot" style="min-width:${all.length > 100 ? all.length * 6 + 'px' : '0'}">
+    const etc = bars.some((x) => x.ps.some((q) => q.c === 'n'));
+    const legend = sch === 'all' ? `<div class="dcLeg">${CH_F.filter(([f]) => bars.some((x) => x.ps.some((q) => q.f === f))).map(([, n, c]) => `<span><i class="${c}"></i>${n}</span>`).join('')}${etc ? '<span><i class="n"></i>구분 없음</span>' : ''}</div>` : '';
+    return `${legend}<div class="dcWrap"><div class="dcPlot" style="min-width:${minW || '0'}">
       <div class="dcGrid">${ticks.map((t) => `<span style="bottom:${t / top * 100}%"><b>${manWon(t)}</b></span>`).join('')}</div>
-      <div class="dcCols">${days.map((x, i) => {
-        const d = new Date(x.k + 'T00:00:00'), nm = `${Number(x.k.slice(5, 7))}/${Number(x.k.slice(8))}(${WD[d.getDay()]})`, mon = weekMon(x.k) === x.k;
-        const lb = every ? String(Number(x.k.slice(8))) : mon || (i === 0 && !hasMon(0)) ? `${Number(x.k.slice(5, 7))}/${Number(x.k.slice(8))}` : '';
-        const tip = x.r ? [nm, ...(sch === 'all' ? [`총매출|${fmtWon(salesTotal(x.r))}`] : []), ...x.ps.map((q) => `${q.n}|${fmtWon(q.v)}|${q.c}`)].join('\n') : `${nm}\n미입력|눌러서 입력`;
-        return `<button type="button" class="dcCol${x.r ? '' : ' none'}" data-act="${x.r ? 'salesDay' : 'salesEdit'}" data-k="${x.k}" data-tip="${esc(tip)}" aria-label="${esc(tip.replace(/\|[sdpn](?=\n|$)/g, '').replace(/\|/g, ' ').replace(/\n/g, ', '))}">
-          <span class="dcBar"><span class="dcStack" style="height:${x.v / top * 100}%">${x.ps.map((q) => `<i class="${q.c}" style="flex:${q.v} 0 0"></i>`).join('')}</span></span><span class="dcX">${lb}</span></button>`; }).join('')}</div></div></div>`;
+      <div class="dcCols">${bars.map((x) => {
+        const tip = x.rec ? [x.nm, ...(sch === 'all' ? [`총매출|${fmtWon(salesTotal(x.rec))}`] : []), ...x.ps.map((q) => `${q.n}|${fmtWon(q.v)}|${q.c}`), ...(x.sub ? [x.sub] : [])].join('\n') : `${x.nm}\n미입력|눌러서 입력`;
+        return `<button type="button" class="dcCol${x.rec ? '' : ' none'}" data-act="${x.act}" data-k="${x.k}" data-tip="${esc(tip)}" aria-label="${esc(tip.replace(/\|[sdpn](?=\n|$)/g, '').replace(/\|/g, ' ').replace(/\n/g, ', '))}">
+          <span class="dcBar"><span class="dcStack" style="height:${x.v / top * 100}%">${x.ps.map((q) => `<i class="${q.c}" style="flex:${q.v} 0 0"></i>`).join('')}</span></span><span class="dcX">${x.lb}</span></button>`; }).join('')}</div></div></div>`;
+  }
+  /* 일별 막대 — 누르면 그날 상세(빈 날은 입력 창) */
+  function salesChart(all, sch) {
+    const every = all.length <= 16, isMon = (k) => weekMon(k) === k, hasMon = (i) => all.slice(i + 1, i + 4).some(isMon);
+    return salesBars(all.map((k, i) => {
+      const r = statRec(k), d = new Date(k + 'T00:00:00'), md = `${Number(k.slice(5, 7))}/${Number(k.slice(8))}`;
+      return { rec: r, nm: `${md}(${WD[d.getDay()]})`, lb: every ? String(Number(k.slice(8))) : isMon(k) || (i === 0 && !hasMon(0)) ? md : '', act: r && !r.evOnly ? 'salesDay' : 'salesEdit', k };
+    }), sch, all.length > 100 ? all.length * 6 + 'px' : '');
+  }
+  /* 월별 전체 — 입력돼 있는 첫 달부터 이번 달까지. 2026-12-16 사장님 요청: 과거 자료까지 월별로 한눈에 */
+  function statMonthly(sch, pick) {
+    const ms = statMonths(), G = {};
+    ms.forEach((m) => { const xs = monthDates(m).filter((k) => k <= dateKey()).map((k) => ({ k, r: statRec(k) })).filter((x) => x.r); G[m] = { xs, g: salesSum(xs), days: monthDates(m).filter((k) => k <= dateKey()).length }; });
+    const has = ms.filter((m) => G[m].g.n), years = [...new Set(ms.map((m) => m.slice(0, 4)))].reverse(), multi = years.length > 1;
+    const avg = (m) => (G[m] && G[m].g.n ? G[m].g.tot / G[m].g.n : 0);
+    const num = (v, u) => (v ? `${v.toLocaleString('ko-KR')}${u}` : '<span class="dim">–</span>'), won = (v) => (v == null ? '<span class="dim">–</span>' : fmtWon(v));
+    const td = (g, xs, f) => `<td class="r">${xs.some((x) => x.r[f] != null) ? fmtWon(g[f]) : '<span class="dim">–</span>'}</td>`;
+    const tds = (g, xs) => `<td class="r"><b>${fmtWon(g.tot)}</b></td>${td(g, xs, 'store')}${td(g, xs, 'deliv')}${td(g, xs, 'take')}<td class="r">${g.n ? fmtWon(Math.round(g.tot / g.n)) : '–'}</td><td class="r">${num(g.teams, '팀')}</td><td class="r">${won(g.perTeam)}</td><td class="r">${num(g.dn, '건')}</td><td class="r">${won(g.perDeliv)}</td>`;
+    const cmp = (m, b) => { const x = avg(m), y = avg(b); if (!x || !y) return '<td class="r"><span class="dim">–</span></td>'; const d = Math.round((x - y) / y * 100); return `<td class="r">${d > 0 ? '▲ +' : d < 0 ? '▼ ' : ''}${d}%</td>`; };
+    const row = (m) => { const { xs, g, days } = G[m], nm = `${Number(m.slice(5))}월`;
+      if (!g.n) return `<tr class="rowbtn empty" data-act="statMon" data-k="${m}"><td>${nm}</td><td colspan="11" style="text-align:left"><span class="chip missed">미입력</span> 눌러서 이 달 열기</td></tr>`;
+      return `<tr class="rowbtn" data-act="statMon" data-k="${m}"><td>${nm}<small>${g.n === days ? `${days}일` : `${days}일 중 ${g.n}일 입력`}</small></td>${tds(g, xs)}${cmp(m, monthShiftKey(m, -1))}${cmp(m, monthShiftKey(m, -12))}</tr>`; };
+    const all = has.flatMap((m) => G[m].xs), T = salesSum(all), best = has.slice().sort((x, y) => G[y].g.tot - G[x].g.tot)[0];
+    const full = has.filter((m) => m !== curMonth()), mAvg = full.length ? full.reduce((a, m) => a + G[m].g.tot, 0) / full.length : 0;
+    const pc = (v) => (T.tot ? `${Math.round(v / T.tot * 100)}%` : ''), dotCard = (l, v, sub, c) => `<div class="card"><div class="cl">${c ? `<i class="chDot ${c}"></i>` : ''}${l}</div><div class="cv sm2">${v}</div><div class="cs">${sub}</div></div>`;
+    const smp = all.filter((x) => x.r.src === 'sample').length;
+    setTimeout(() => { const w = document.querySelector('.statMons .dcWrap'); if (w) w.scrollLeft = w.scrollWidth; }, 0);   // 좁은 화면에서는 최근 달부터 보이게
+    return `<div class="statMons"><div class="cards m4">${dotCard('전체 총매출', fmtWon(T.tot), `${monthLabel(has[0])}부터 · 입력한 ${T.n.toLocaleString('ko-KR')}일`)}${dotCard('홀 매출', fmtWon(T.store), `총매출의 ${pc(T.store)}`, 's')}${dotCard('배달 매출', fmtWon(T.deliv), `총매출의 ${pc(T.deliv)}`, 'd')}${dotCard('포장 매출', fmtWon(T.take), `총매출의 ${pc(T.take)}`, 'p')}</div>
+      <div class="cards">${dotCard('월평균 매출', mAvg ? fmtWon(Math.round(mAvg)) : '–', mAvg ? `이번 달을 뺀 ${full.length}개월 평균` : '지난 달 기록이 쌓이면 계산')}${dotCard('가장 많이 판 달', monthLabel(best), fmtWon(G[best].g.tot))}</div>
+      ${smp ? `<div class="notice warn"><b>연습용 샘플 매출 ${smp}일치가 섞여 있습니다.</b><div class="hint keep">실제 매출이 아닙니다. 설정에서 샘플 자료를 지우면 빠집니다.</div></div>` : ''}
+      ${T.noSplit ? `<div class="notice"><b>${T.noSplit.toLocaleString('ko-KR')}일은 총매출만 있어 홀·배달 합계에는 빠져 있습니다.</b></div>` : ''}
+      <div class="hd sub2"><h3>월별 그래프</h3><span class="hint keep" style="margin:0">막대를 누르면 그 달로</span></div>${pick}
+      ${salesBars(ms.map((m, i) => { const { g, days } = G[m]; return { rec: g.n ? { total: g.tot, store: g.store, deliv: g.deliv, take: g.take } : null, nm: monthLabel(m), lb: multi && (i === 0 || m.slice(5) === '01') ? `${m.slice(2, 4)}.${Number(m.slice(5))}` : `${Number(m.slice(5))}월`, act: 'statMon', k: m, sub: `입력|${days}일 중 ${g.n}일` }; }), sch, ms.length > 8 ? ms.length * 38 + 46 + 'px' : '')}
+      <div class="hd sub2"><h3>월별 합산 매출</h3><span class="hint keep" style="margin:0">줄을 누르면 그 달의 주별 · 일자별 상세</span></div>
+      <div class="tkLogWrap"><table class="tkLog stat mon"><thead><tr><th>월</th><th class="r">총매출</th><th class="r">홀 매출</th><th class="r">배달 매출</th><th class="r">포장</th><th class="r">하루 평균</th><th class="r">홀 팀수</th><th class="r">팀당 객단가</th><th class="r">배달 건수</th><th class="r">건당 객단가</th><th class="r">전달 대비</th><th class="r">작년 같은 달</th></tr></thead>
+      ${years.map((y) => { const mm = ms.filter((m) => m.startsWith(y)).reverse(), xs = mm.flatMap((m) => G[m].xs); return `<tbody><tr class="yr"><td>${y}년 합계</td>${tds(salesSum(xs), xs)}<td></td><td></td></tr>${mm.map(row).join('')}</tbody>`; }).join('')}
+      ${multi ? `<tfoot><tr><td>전체 합계</td>${tds(T, all)}<td></td><td></td></tr></tfoot>` : ''}</table></div>
+      <p class="hint keep">"전달 대비"와 "작년 같은 달"은 하루 평균 매출로 비교합니다. 아직 안 끝난 달이나 빠진 날이 있는 달도 공평하게 보려는 것입니다.</p></div>`;
   }
   /* 막대 말풍선 — 마우스를 올리거나 키보드로 옮기면 그날 금액. 손가락은 바로 눌러 상세를 연다 */
   (() => {
@@ -4664,14 +4717,21 @@ const App = (() => {
   })();
   function vSalesStat() {
     const { from, to } = statRange(), p = S.ui.sper || 'month', sch = ['store', 'deliv', 'take'].includes(S.ui.sch) ? S.ui.sch : 'all';
-    const all = []; for (let k = from; k <= to && all.length < 400; k = shift(k, 1)) all.push(k);
-    const recs = all.map((k) => ({ k, r: salesOf(k) })).filter((x) => x.r && !x.r.hidden);
+    const all = []; if (p !== 'all') for (let k = from; k <= to && all.length < 2000; k = shift(k, 1)) all.push(k);
+    const recs = (p === 'all' ? statDates() : all).map((k) => ({ k, r: statRec(k) })).filter((x) => x.r);
     const T = salesSum(recs), tot = T.tot, kg = T.kg;
     const chip = (v, n) => `<button class="fl${p === v ? ' on' : ''}" data-act="sper" data-p="${v}">${n}</button>`;
+    const mo = statMonthOf(), mList = statMonths(); if (!mList.includes(mo)) mList.unshift(mo);
+    const monNav = ['month', 'prev', 'ym'].includes(p) ? `<div class="statMon"><button class="dnav" data-act="statMon" data-k="${monthShiftKey(mo, -1)}" aria-label="이전 달"${mo <= mList[0] ? ' disabled' : ''}>‹</button>
+      <select data-act="statMonSel" aria-label="볼 달 고르기">${mList.slice().sort().reverse().map((m) => `<option value="${m}"${m === mo ? ' selected' : ''}>${monthLabel(m)}</option>`).join('')}</select>
+      <button class="dnav" data-act="statMon" data-k="${monthShiftKey(mo, 1)}" aria-label="다음 달"${mo >= curMonth() ? ' disabled' : ''}>›</button></div>` : '';
+    const pick = `<div class="filters dcPick">${[['all', '전체'], ['store', '홀'], ['deliv', '배달'], ['take', '포장']].map(([v, n]) => `<button class="fl${sch === v ? ' on' : ''}" data-act="sch" data-c="${v}">${n}</button>`).join('')}</div>`;
     let h = `<div class="hd"><div><h2>매출 분석</h2><div class="sub">${from} ~ ${to} · 입력한 ${recs.length}일 기준</div></div></div>
-      <div class="filters">${chip('month', '이번 달')}${chip('prev', '지난 달')}${chip('90', '최근 90일')}${chip('custom', '직접 지정')}</div>
+      <div class="filters">${chip('all', '월별 전체')}${chip('month', '이번 달')}${chip('prev', '지난 달')}${chip('90', '최근 90일')}${chip('custom', '직접 지정')}</div>
+      ${monNav}
       ${p === 'custom' ? `<div class="setrow"><span>기간</span><input type="date" class="num wide" data-act="sfrom" value="${from}" max="${dateKey()}"> <span>~</span> <input type="date" class="num wide" data-act="sto" value="${to}" max="${dateKey()}" style="margin-left:0"></div>` : ''}`;
     if (!recs.length) return h + `<div class="notice"><b>이 기간에 입력한 매출이 없습니다.</b><div class="hint">회계 › 매출 입력에서 채우거나 CSV를 가져오세요. <button class="btn sm" data-act="view" data-v="salesIn">매출 입력 열기</button></div></div>`;
+    if (p === 'all') return h + statMonthly(sch, pick);
     const pc = (v) => (tot ? `${Math.round(v / tot * 100)}%` : '');
     const ordD = recs.filter((x) => Number(x.r.orders) > 0), ordN = ordD.reduce((a, x) => a + Number(x.r.orders), 0), ordS = ordD.reduce((a, x) => a + salesTotal(x.r), 0);   // 홀·배달을 안 나눈 옛 자료(CSV)용
     const num = (v, u) => (v ? `${v.toLocaleString('ko-KR')}${u}` : '–');
@@ -4690,8 +4750,7 @@ const App = (() => {
     if (T.noSplit) h += `<div class="notice"><b>${T.noSplit}일은 총매출만 입력돼 있어 홀·배달 합계에는 빠져 있습니다.</b><div class="hint keep">아래 일자별 표에서 홀·배달이 "–"인 날을 눌러 나눠 적으면 맞춰집니다.</div></div>`;
     /* 일별 그래프 */
     h += `<div class="hd sub2"><h3>일별 매출</h3><span class="hint keep" style="margin:0">막대를 누르면 그날 상세</span></div>
-      <div class="filters dcPick">${[['all', '전체'], ['store', '홀'], ['deliv', '배달'], ['take', '포장']].map(([v, n]) => `<button class="fl${sch === v ? ' on' : ''}" data-act="sch" data-c="${v}">${n}</button>`).join('')}</div>
-      ${salesChart(all, sch)}`;
+      ${pick}${salesChart(all, sch)}`;
     /* 주별 합산 (월~일) */
     const wk = new Map(); recs.forEach((x) => { const m = weekMon(x.k); if (!wk.has(m)) wk.set(m, []); wk.get(m).push(x); });
     const md = (k) => `${Number(k.slice(5, 7))}/${Number(k.slice(8))}`;
@@ -4703,17 +4762,17 @@ const App = (() => {
       ${[...wk.keys()].sort().reverse().map((m) => {
         const xs = wk.get(m), g = salesSum(xs), f = m < from ? from : m, sun = shift(m, 6), t = sun > to ? to : sun;
         const span = Math.round((new Date(t + 'T00:00:00') - new Date(f + 'T00:00:00')) / 864e5) + 1;
-        const pr = xs.filter((x) => { const q = salesOf(shift(x.k, -7)); return q && !q.hidden && salesTotal(q) > 0; });   // 같은 요일끼리만 — 덜 끝난 주도 공평하게
-        const base = pr.reduce((a, x) => a + salesTotal(salesOf(shift(x.k, -7))), 0), now = pr.reduce((a, x) => a + salesTotal(x.r), 0), df = base ? Math.round((now - base) / base * 100) : null;
+        const pr = xs.filter((x) => { const q = statRec(shift(x.k, -7)); return q && salesTotal(q) > 0; });   // 같은 요일끼리만 — 덜 끝난 주도 공평하게
+        const base = pr.reduce((a, x) => a + salesTotal(statRec(shift(x.k, -7))), 0), now = pr.reduce((a, x) => a + salesTotal(x.r), 0), df = base ? Math.round((now - base) / base * 100) : null;
         return `<tr class="rowbtn" data-act="statWeek" data-f="${f}" data-t="${t}"><td>${md(f)}${f === t ? '' : ` ~ ${md(t)}`}<small>${g.n === span ? `${span}일` : `${span}일 중 ${g.n}일 입력`}</small></td>${grpTds(g, xs)}<td class="r">${df == null ? '<span class="dim">–</span>' : `${df > 0 ? '▲ +' : df < 0 ? '▼ ' : ''}${df}%${pr.length < g.n ? `<small>${pr.length}일 비교</small>` : ''}`}</td></tr>`; }).join('')}
       </tbody><tfoot><tr><td>합계</td>${grpTds(T, recs)}<td></td></tr></tfoot></table></div>
       <p class="hint keep">기간의 첫 주와 마지막 주는 기간 안에 든 날만 더합니다. "지난주 대비"는 지난주의 같은 요일끼리 비교한 값입니다.</p>`;
     /* 일자별 상세 */
     const dayRow = (k) => {
-      const r0 = salesOf(k), r = r0 && !r0.hidden ? r0 : null, d = new Date(k + 'T00:00:00'), lb = `${md(k)} ${WD[d.getDay()]}`;
+      const r = statRec(k), d = new Date(k + 'T00:00:00'), lb = `${md(k)} ${WD[d.getDay()]}`;
       if (!r) return `<tr class="rowbtn empty" data-act="salesEdit" data-k="${k}"><td>${lb}</td><td colspan="10" style="text-align:left"><span class="chip missed">미입력</span> 눌러서 입력</td></tr>`;
       const xs = [{ r }];
-      return `<tr class="rowbtn" data-act="salesDay" data-k="${k}"><td>${lb}</td>${grpTds(salesSum(xs), xs)}<td class="r">${fmtKg(salesKg(r)) || '–'}</td><td>${esc(r.by || '')}</td></tr>`;
+      return `<tr class="rowbtn" data-act="${r.evOnly ? 'salesEdit' : 'salesDay'}" data-k="${k}"><td>${lb}${r.evOnly ? '<small>마감 때 총액만 적음</small>' : ''}</td>${grpTds(salesSum(xs), xs)}<td class="r">${fmtKg(salesKg(r)) || '–'}</td><td>${esc(r.by || '')}</td></tr>`;
     };
     const dayTbl = (ks) => `<div class="tkLogWrap"><table class="tkLog stat"><thead><tr><th>날짜</th><th class="r">총매출</th><th class="r">홀 매출</th><th class="r">배달 매출</th><th class="r">포장</th><th class="r">홀 팀수</th><th class="r">팀당 객단가</th><th class="r">배달 건수</th><th class="r">건당 객단가</th><th class="r">총 kg</th><th>입력자</th></tr></thead><tbody>${ks.map(dayRow).join('')}</tbody></table></div>`;
     const desc = all.slice().reverse();
@@ -6581,13 +6640,14 @@ const App = (() => {
           if (!confirm('이 날 매출을 삭제할까요?')) return;
           delete S.sales[b.dataset.k];
           // 마감 루틴 완료 기록에 남은 금액도 비운다 — 안 그러면 손익이 지운 매출을 계속 센다
-          { const mt = S.templates.find((t) => t.ev === 'money'); const d = S.days[b.dataset.k]; const r = mt && d && d.inst && d.inst[mt.id]; if (r && r.ev != null) r.ev = null; }
+          clearDayEv(b.dataset.k);
           save(); closeModal(); render(); break;
         }
         case 'salesCsv': salesCsvImport(); break;
         case 'salesExport': salesCsvExport(b.dataset.m); break;
         case 'sper': S.ui.sper = b.dataset.p; save(); render(); break;
         case 'sch': S.ui.sch = b.dataset.c; save(); render(); break;
+        case 'statMon': statGoMonth(b.dataset.k); break;
         case 'statWeek': S.ui.sper = 'custom'; S.ui.sfrom = b.dataset.f; S.ui.sto = b.dataset.t; save(); render(); window.scrollTo(0, 0); break;
         case 'fixedAdd': fixedForm(null); break;
         case 'fixedEdit': fixedForm(fixedList().find((f) => f.id === id)); break;
@@ -7113,6 +7173,7 @@ const App = (() => {
       }
       if (b.dataset.act === 'hyOwner') { const o = hygieneOf().owner; o[b.dataset.f] = b.dataset.f === 'every' ? Math.max(1, Number(b.value) || 12) : b.value.trim(); save(); if (b.dataset.f !== 'org') renderLater(); }
       if (b.dataset.act === 'hyStaff') { const hs = hygieneOf().staff; hs[b.dataset.id] = hs[b.dataset.id] || {}; hs[b.dataset.id][b.dataset.f] = b.value.trim(); save(); if (b.dataset.f === 'done') renderLater(); }
+      if (b.dataset.act === 'statMonSel') statGoMonth(b.value);
       if (b.dataset.act === 'sfrom' || b.dataset.act === 'sto') {
         const v = b.value; if (v && v <= dateKey()) S.ui[b.dataset.act] = v;
         if (S.ui.sfrom && S.ui.sto && S.ui.sfrom > S.ui.sto) S.ui.sto = S.ui.sfrom;

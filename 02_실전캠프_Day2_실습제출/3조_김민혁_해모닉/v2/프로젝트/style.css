@@ -1608,6 +1608,12 @@ input.won{text-align:right;font-variant-numeric:tabular-nums}
 .tkLog.stat th:first-child,.tkLog.stat td:first-child{position:sticky;left:0;text-align:left;z-index:1}
 .tkLog.stat tbody td:first-child{background:var(--surface)}
 .tkLog.stat tbody tr:nth-child(even) td:first-child,.tkLog.stat tr.rowbtn:hover td:first-child{background:var(--surface-2)}
+.tkLog.stat.mon{min-width:1120px}
+.tkLog.stat.mon tbody tr.yr td,.tkLog.stat.mon tbody tr.yr td:first-child{background:var(--surface-2);font-weight:700}
+.statMons .card{min-width:0}
+@media (max-width:480px){.statMons .card{padding-left:12px;padding-right:10px}.statMons .cv.sm2{font-size:17px;letter-spacing:-.3px}}
+.statMon{display:flex;align-items:center;gap:8px;margin:0 0 14px}
+.statMon select{min-height:44px;padding:8px 12px;border:1px solid var(--rule);border-radius:8px;background:var(--surface);font-size:17px;font-weight:700}
 .dcMore summary{cursor:pointer;padding:12px 4px;font-size:14px;color:var(--ink-2)}
 .loads.wdays .ln{flex:0 0 24px}
 .loads.wdays .lv b{color:var(--ink)}
