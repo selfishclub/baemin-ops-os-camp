@@ -670,7 +670,7 @@ function PurchaseEditor({ purchase, items, onChange, onSave, onCancel }: { purch
             onClick={async () => {
               if (!p.lines.some((l) => l.name.trim() && l.amount > 0)) return setMissingName(true);
               // 사진 없이 저장하려 하면 한 번 묻는다 — 텍스트로 붙여넣기는 글자만 받아서 사진이 빠지기 쉽다
-              if (!askPhoto && !p.noPhoto && photosAvailable() && (await listPhotos(p.id)).length === 0) return setAskPhoto(true);
+              if (!askPhoto && !p.noPhoto && photosAvailable() && (await listPhotos(p.id)).filter((x) => x.size > 0).length === 0) return setAskPhoto(true);
               onSave();
             }}
           >

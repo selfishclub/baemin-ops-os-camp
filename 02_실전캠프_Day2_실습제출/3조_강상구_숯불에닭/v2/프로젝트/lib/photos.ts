@@ -80,18 +80,50 @@ async function shrink(file: File): Promise<Blob> {
   }
 }
 
+/**
+ * 사진이 비어 있으면 저장하지 않고 이 오류를 던진다.
+ * 2026-12-19: 10/20~11/3 영수증 사진 11장이 0바이트로 저장돼 있었다. OneDrive「카카오톡 받은 파일」처럼
+ * 내용이 클라우드에만 있는 파일을 고르면 이름만 있고 내용이 빈 파일이 들어온다. 그런데 장부가 아무 말 없이
+ * "사진 붙음"으로 저장했고, 사장님은 사진을 믿고 종이 영수증을 버렸다. 두 달 뒤에야 알았다 — 되살릴 길이 없었다.
+ * 그래서 ① 넣기 전에 내용을 실제로 읽어 보고 ② 저장한 뒤 다시 꺼내 크기가 같은지 확인한다.
+ */
+export class EmptyPhotoError extends Error {
+  constructor(public fileName: string) {
+    super(`「${fileName}」 사진이 비어 있어요 (0바이트). 저장하지 않았어요. 종이 영수증을 버리기 전에 사진을 다시 올려 주세요.`);
+    this.name = "EmptyPhotoError";
+  }
+}
+
 export async function addPhoto(ownerId: string, file: File): Promise<PhotoMeta> {
-  const blob = await shrink(file);
+  const name = file.name || "사진";
+  // 내용을 실제로 읽는다. 클라우드에만 있는 파일은 여기서 빈 값이 나오거나 읽기 오류가 난다
+  let bytes: ArrayBuffer;
+  try {
+    bytes = await file.arrayBuffer();
+  } catch {
+    throw new EmptyPhotoError(name);
+  }
+  if (bytes.byteLength === 0) throw new EmptyPhotoError(name);
+  // 읽은 내용으로 새로 만든 파일을 쓴다 — 원래 파일 참조가 나중에 비어도 장부 안 사진은 그대로 남는다
+  const copy = new File([bytes], name, { type: file.type, lastModified: file.lastModified });
+  const blob = await shrink(copy);
+  if (blob.size === 0) throw new EmptyPhotoError(name);
   const meta: PhotoMeta = {
     id: `ph_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
     ownerId,
-    name: file.name || "사진",
+    name,
     type: blob.type || file.type || "image/jpeg",
     size: blob.size,
     addedAt: new Date().toISOString(),
   };
   const record: PhotoRecord = { ...meta, blob };
   await run("readwrite", (s) => s.put(record) as IDBRequest<IDBValidKey>);
+  // 저장한 걸 다시 꺼내 본다. 크기가 다르면 지우고 실패로 알린다
+  const saved = await getPhotoBlob(meta.id);
+  if (!saved || saved.size !== blob.size) {
+    await run("readwrite", (s) => s.delete(meta.id) as IDBRequest<undefined>);
+    throw new EmptyPhotoError(name);
+  }
   notifyPhotosChanged();
   return meta;
 }
@@ -121,12 +153,17 @@ export async function deletePhotosOf(ownerId: string): Promise<void> {
   for (const p of list) await deletePhoto(p.id);
 }
 
-/** 영수증 목록에 사진 개수를 보여 주려고 한 번에 센다 */
+/** 사진 칸은 있는데 내용이 빈(0바이트) 사진인가. 이런 사진은 "사진 있음"으로 세지 않는다 */
+export function isEmptyPhoto(r: { size?: number; blob?: Blob | null }): boolean {
+  return !r.blob || r.blob.size === 0 || r.size === 0;
+}
+
+/** 영수증 목록에 사진 개수를 보여 주려고 한 번에 센다. 빈 사진은 빼고 센다 — 그래야 「사진 없는 영수증」에 뜬다 */
 export async function countPhotosByOwner(): Promise<Record<string, number>> {
   if (!photosAvailable()) return {};
   const rows = await run<PhotoRecord[]>("readonly", (s) => s.getAll() as IDBRequest<PhotoRecord[]>);
   const out: Record<string, number> = {};
-  for (const r of rows) out[r.ownerId] = (out[r.ownerId] ?? 0) + 1;
+  for (const r of rows) if (!isEmptyPhoto(r)) out[r.ownerId] = (out[r.ownerId] ?? 0) + 1;
   return out;
 }
 
