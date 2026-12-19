@@ -104,7 +104,8 @@ export default function PhotoStrip({ ownerId, readOnly = false }: { ownerId: str
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={urls[p.id]} alt={p.name} className="h-20 w-20 cursor-zoom-in rounded-lg object-cover" onClick={() => urls[p.id] && window.open(urls[p.id], "_blank")} />
               )}
-              {!readOnly && (
+              {/* 한번 붙은 사진은 못 지운다 — ✕는 빈(0바이트) 사진에만 */}
+              {!readOnly && p.size === 0 && (
                 <button
                   className="absolute -right-1 -top-1 rounded-full bg-white px-1.5 text-xs text-stone-600 shadow"
                   aria-label={`사진 지우기 ${p.name}`}

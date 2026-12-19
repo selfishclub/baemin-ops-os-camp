@@ -117,7 +117,7 @@ export async function addPhoto(ownerId: string, file: File): Promise<PhotoMeta> 
     addedAt: new Date().toISOString(),
   };
   const record: PhotoRecord = { ...meta, blob };
-  await run("readwrite", (s) => s.put(record) as IDBRequest<IDBValidKey>);
+  await run("readwrite", (s) => s.add(record) as IDBRequest<IDBValidKey>);
   // 저장한 걸 다시 꺼내 본다. 크기가 다르면 지우고 실패로 알린다
   const saved = await getPhotoBlob(meta.id);
   if (!saved || saved.size !== blob.size) {
@@ -142,15 +142,48 @@ export async function getPhotoBlob(id: string): Promise<Blob | null> {
   return row?.blob ?? null;
 }
 
+/**
+ * 한번 붙은 사진은 지우지 않는다 (2026-12-19 사장님: "한번 첨부된 영수증은 앞으로 절대 건들지 않도록 막아놔").
+ * 사장님은 사진을 올리면 종이 영수증을 버린다. 장부 안 사진이 유일한 원본이라 어떤 화면·버튼에서도 지울 수 없게 한다.
+ * 지울 수 있는 건 내용이 빈(0바이트) 사진뿐이다 — 그건 원본이 아니라 잘못 들어온 껍데기다.
+ */
+export class PhotoLockedError extends Error {
+  constructor(public fileName: string) {
+    super(`「${fileName}」은 영수증 원본이라 지울 수 없어요. 한번 붙인 사진은 장부에 그대로 남아요.`);
+    this.name = "PhotoLockedError";
+  }
+}
+
 export async function deletePhoto(id: string): Promise<void> {
   if (!photosAvailable()) return;
+  const row = await run<PhotoRecord | undefined>("readonly", (s) => s.get(id) as IDBRequest<PhotoRecord | undefined>);
+  if (!row) return;
+  if (!isEmptyPhoto(row)) throw new PhotoLockedError(row.name);
   await run("readwrite", (s) => s.delete(id) as IDBRequest<undefined>);
   notifyPhotosChanged();
 }
 
-export async function deletePhotosOf(ownerId: string): Promise<void> {
-  const list = await listPhotos(ownerId);
-  for (const p of list) await deletePhoto(p.id);
+/**
+ * 영수증·고지서·고정비를 지울 때 부른다. 빈 사진만 지우고, 내용이 있는 사진은 그대로 남긴다.
+ * 남긴 사진 수를 돌려준다 (0보다 크면 지우는 쪽이 사장님께 알려야 한다).
+ */
+export async function deletePhotosOf(ownerId: string): Promise<number> {
+  if (!photosAvailable()) return 0;
+  const rows = await run<PhotoRecord[]>("readonly", (s) => s.index("ownerId").getAll(ownerId) as IDBRequest<PhotoRecord[]>);
+  let kept = 0;
+  for (const r of rows) {
+    if (isEmptyPhoto(r)) await run("readwrite", (s) => s.delete(r.id) as IDBRequest<undefined>);
+    else kept++;
+  }
+  notifyPhotosChanged();
+  return kept;
+}
+
+/** 이 주인(영수증 등)에 내용이 있는 사진이 붙어 있나 — 있으면 그 영수증은 지우지 않는다 */
+export async function hasLockedPhotos(ownerId: string): Promise<boolean> {
+  if (!photosAvailable()) return false;
+  const rows = await run<PhotoRecord[]>("readonly", (s) => s.index("ownerId").getAll(ownerId) as IDBRequest<PhotoRecord[]>);
+  return rows.some((r) => !isEmptyPhoto(r));
 }
 
 /** 사진 칸은 있는데 내용이 빈(0바이트) 사진인가. 이런 사진은 "사진 있음"으로 세지 않는다 */

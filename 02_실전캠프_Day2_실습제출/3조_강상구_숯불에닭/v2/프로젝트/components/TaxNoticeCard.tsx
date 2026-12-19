@@ -5,7 +5,7 @@ import PhotoStrip from "@/components/PhotoStrip";
 import { Notice } from "@/components/ui";
 import { todayStr } from "@/lib/daily";
 import { parseNum, won } from "@/lib/format";
-import { deletePhotosOf } from "@/lib/photos";
+import { deletePhotosOf, hasLockedPhotos } from "@/lib/photos";
 import { getStore } from "@/lib/storage";
 import { TAX_KINDS, TAX_NOTICES_KEY, matchPayments, paymentMonths, sortNotices, taxStatus, type TaxKind, type TaxNotice, type TaxStatus } from "@/lib/taxNotices";
 import type { Transaction } from "@/lib/types";
@@ -84,11 +84,22 @@ export function TaxNoticeCard() {
 
   async function cancelDraft() {
     // 새로 만들다 그만두면 그 사이 붙인 파일도 지운다 (주인 없는 파일이 남지 않게)
-    if (draft && !list.some((n) => n.id === draft.id)) await deletePhotosOf(draft.id).catch(() => {});
+    if (draft && !list.some((n) => n.id === draft.id)) {
+      if (await hasLockedPhotos(draft.id).catch(() => false)) {
+        setMsg({ tone: "error", text: "고지서 사진이 이미 붙어 있어서 그만두지 않았어요. 내용을 채워 「저장」해 주세요." });
+        return;
+      }
+      await deletePhotosOf(draft.id).catch(() => {});
+    }
     setDraft(null);
   }
 
   async function remove(n: TaxNotice) {
+    // 사진이 붙은 고지서는 지우지 않는다 (사진이 유일한 원본)
+    if (await hasLockedPhotos(n.id).catch(() => false)) {
+      setMsg({ tone: "error", text: `${n.title}에는 고지서 사진이 붙어 있어서 지우지 않았어요.` });
+      return;
+    }
     const cur = (await getStore().getSetting<TaxNotice[]>(TAX_NOTICES_KEY)) ?? [];
     const next = cur.filter((x) => x.id !== n.id);
     await getStore().saveSetting(TAX_NOTICES_KEY, next);

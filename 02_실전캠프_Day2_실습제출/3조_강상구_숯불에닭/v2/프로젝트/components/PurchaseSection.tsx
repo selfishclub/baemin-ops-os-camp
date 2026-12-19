@@ -30,7 +30,7 @@ import { todayStr } from "@/lib/daily";
 import { num, won } from "@/lib/format";
 import { monthLabel, nextMonth, prevMonth } from "@/lib/month";
 import { checkPurchases } from "@/lib/costing/purchaseChecks";
-import { countPhotosByOwner, deletePhotosOf, getPhotoBlob, listPhotos, photosAvailable, type PhotoMeta } from "@/lib/photos";
+import { countPhotosByOwner, deletePhotosOf, getPhotoBlob, hasLockedPhotos, listPhotos, photosAvailable, type PhotoMeta } from "@/lib/photos";
 import PhotoStrip from "@/components/PhotoStrip";
 import { missingPhotos } from "@/lib/costing/missingPhotos";
 import { getStore, type BatchOp } from "@/lib/storage";
@@ -85,8 +85,12 @@ export default function PurchaseSection({ month, items, onItemsChange }: { month
     setLoaded(true);
   }
 
-  // 새 영수증을 만들다 취소하면 그 사이 붙인 사진도 같이 지운다 (주인 없는 사진이 남지 않게)
+  // 새 영수증을 만들다 취소하면 빈 사진만 치운다. 내용이 있는 사진이 붙었으면 취소하지 않고 저장을 부탁한다 (사진은 지우지 않는다)
   async function cancelEdit() {
+    if (editing && editingIsNew && (await hasLockedPhotos(editing.id))) {
+      setNote({ tone: "warn", text: "영수증 사진이 이미 붙어 있어서 취소하지 않았어요. 숫자를 넣고 「저장」해 주세요." });
+      return;
+    }
     if (editing && editingIsNew) await deletePhotosOf(editing.id);
     setEditing(null);
     setEditingIsNew(false);
@@ -146,6 +150,11 @@ export default function PurchaseSection({ month, items, onItemsChange }: { month
 
   async function remove(p: Purchase) {
     setConfirmDelete(null);
+    // 사진이 붙은 영수증은 지우지 않는다 — 줄을 지우면 사진(유일한 원본)이 어디에도 안 보이게 된다
+    if (await hasLockedPhotos(p.id)) {
+      setNote({ tone: "warn", text: `${p.date.slice(5).replace("-", "/")} ${p.vendor}에는 영수증 사진이 붙어 있어서 지우지 않았어요. 숫자가 틀렸으면 「고치기」로 고쳐 주세요.` });
+      return;
+    }
     await getStore().saveSetting(
       key,
       purchases.filter((x) => x.id !== p.id),

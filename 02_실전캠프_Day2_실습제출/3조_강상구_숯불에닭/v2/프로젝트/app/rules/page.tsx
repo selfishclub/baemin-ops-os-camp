@@ -24,7 +24,7 @@ import type { Rule } from "@/lib/types";
 import { DEFAULT_PAY_DAYS, PAY_DAYS_KEY, parsePayDays } from "@/lib/paydays";
 import { amountFor, emptyFixedCost, fixedCostGaps, FIXED_COSTS_KEY, setAmountFor, type FixedCost } from "@/lib/fixedCosts";
 import PhotoStrip from "@/components/PhotoStrip";
-import { deletePhotosOf } from "@/lib/photos";
+import { deletePhotosOf, hasLockedPhotos } from "@/lib/photos";
 import { num, parseNum, won, fileDate } from "@/lib/format";
 import { EMPTY_PROFILE, loadStoreProfile, saveStoreProfile, searchLocations, type StoreLocation, type StoreProfile } from "@/lib/storeProfile";
 
@@ -272,7 +272,12 @@ export default function RulesPage() {
                   <button
                     className="btn-ghost px-2 py-1 text-xs"
                     onClick={async () => {
-                      await deletePhotosOf(c.id); // 붙여 둔 청구서 사진도 같이 지운다
+                      // 청구서 사진이 붙은 고정비는 지우지 않는다 (사진이 유일한 원본)
+                      if (await hasLockedPhotos(c.id)) {
+                        setNote({ tone: "error", text: `${c.name || "이 고정비"}에는 청구서 사진이 붙어 있어서 지우지 않았어요.` });
+                        return;
+                      }
+                      await deletePhotosOf(c.id); // 빈 사진만 치운다
                       await saveFixedCosts(fixedCosts.filter((x) => x.id !== c.id));
                     }}
                   >
